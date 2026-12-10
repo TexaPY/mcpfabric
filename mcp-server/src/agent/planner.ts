@@ -62,6 +62,9 @@ export function needsTable(recipe: Recipe): boolean {
 
 /** Items obtained by gathering in vanilla are never worth crafting back from storage blocks. */
 const RAW_COST = 3;
+/** Mining an ore gives what is inside it; the block itself takes silk touch. */
+const ORE_COST = 10;
+const leafCost = (id: string) => (/_ore$/.test(id) ? ORE_COST : RAW_COST);
 
 const PREFER_RAW = /(_log|_wood|_stem|_hyphae|cobblestone|dirt|sand|gravel|clay_ball|string|feather|leather)$/;
 
@@ -96,42 +99,93 @@ export function plan(
     return opts.knownOnly || known.length > 0 ? known : byKind;
   };
 
-  /**
-   * Rough cost of making one `id` (raw leaves cost {@link RAW_COST}), for choosing recipes and
-   * alternatives. Paths back into an item being made are infinitely expensive (ingot → block →
-   * ingot); results that depended on such a cut are not memoised, since they depend on the path.
-   */
-  const costMemo = new Map<string, number>();
-  const cost = (id: string, depth: number, visiting: Set<string>): [number, boolean] => {
-    if ((stock.get(id) ?? 0) > 0) return [0, true];
-    const memo = costMemo.get(id);
-    if (memo !== undefined) return [memo, true];
-    if (visiting.has(id)) return [Infinity, false];
-    if (depth > maxDepth || PREFER_RAW.test(id)) return [RAW_COST, true];
-    const recipes = usable(id);
-    // Items with recipes are made, not found: only recipe-less leaves are gathered. When every
-    // recipe loops back (ingot → block → ingot) the cost is infinite along this path.
-    if (recipes.length === 0) return [RAW_COST, true];
-    visiting.add(id);
-    let best = Infinity;
-    let clean = true;
-    for (const r of recipes) {
-      let c = 0.1;
-      for (const alts of r.ingredients) {
-        let slot = Infinity;
-        for (const a of alts) {
-          const [v, ok] = cost(a, depth + 1, visiting);
-          if (!ok) clean = false;
-          slot = Math.min(slot, v);
-        }
-        c += slot;
-      }
-      best = Math.min(best, c / r.result.count);
+  /** Items that have a usable recipe, found by walking the recipe graph from `id`. */
+  const reach = (id: string, into: Map<string, Recipe[]>): void => {
+    const queue = [id];
+    for (let next = queue.pop(); next !== undefined; next = queue.pop()) {
+      if (into.has(next)) continue;
+      const recipes = PREFER_RAW.test(next) ? [] : usable(next);
+      into.set(next, recipes);
+      for (const r of recipes) for (const alts of r.ingredients) for (const a of alts) if (!into.has(a)) queue.push(a);
     }
-    visiting.delete(id);
-    if (clean) costMemo.set(id, best);
-    return [best, clean];
   };
+
+  /**
+   * Rough cost of making one `id` (raw leaves cost {@link RAW_COST}, what is in stock nothing), for
+   * choosing recipes and alternatives. All costs of the graph are lowered together, starting from
+   * infinity, until nothing changes, so graphs full of loops (dyes and wool) take no longer than
+   * others. What is still infinite then only comes out of itself (wheat → hay → wheat): the part that
+   * a storage block is unpacked into is a raw material after all.
+   */
+  const graph = new Map<string, Recipe[]>();
+  let costs = new Map<string, number>();
+  let costsFor = "";
+  const raw = new Set<string>();
+  const unpacks = (rc: Recipe) => rc.ingredients.length === 1 && rc.result.count > 1;
+  const relax = (): void => {
+    for (let changed = true; changed; ) {
+      changed = false;
+      for (const [item, recipes] of graph) {
+        let best = costs.get(item)!;
+        if (best === 0 || raw.has(item)) continue;
+        for (const r of recipes) {
+          let c = 0.1;
+          for (const alts of r.ingredients) c += Math.min(...alts.map((a) => costs.get(a) ?? Infinity));
+          best = Math.min(best, c / r.result.count);
+        }
+        if (best < costs.get(item)! - 1e-9) {
+          costs.set(item, best);
+          changed = true;
+        }
+      }
+    }
+  };
+  const cost = (id: string): number => {
+    if (!graph.has(id)) {
+      reach(id, graph);
+      costsFor = "";
+    }
+    const inStock = [...stock].filter(([, n]) => n > 0).map(([s]) => s).join();
+    if (costsFor !== inStock + "|") {
+      costsFor = inStock + "|";
+      costs = new Map();
+      // Items with recipes are made, not found: only recipe-less leaves are gathered.
+      for (const [item, recipes] of graph) costs.set(item, (stock.get(item) ?? 0) > 0 ? 0 : recipes.length === 0 ? leafCost(item) : Infinity);
+      raw.clear();
+      relax();
+      for (const [item, recipes] of graph) {
+        if (costs.get(item) === Infinity && recipes.some(unpacks)) {
+          raw.add(item);
+          costs.set(item, RAW_COST);
+        }
+      }
+      if (raw.size > 0) relax();
+    }
+    return costs.get(id)!;
+  };
+
+  /** Cost of making one more `id`, whatever is in stock of it. */
+  const madeCost = (id: string): number => {
+    cost(id);
+    if (raw.has(id)) return RAW_COST;
+    const recipes = graph.get(id) ?? [];
+    if (recipes.length === 0) return leafCost(id);
+    return Math.min(...recipes.map((rc) => (0.1 + rc.ingredients.reduce((sum, alts) => sum + Math.min(...alts.map((a) => costs.get(a) ?? Infinity)), 0)) / rc.result.count));
+  };
+
+  /** How many `id` one round of crafting makes from what is in stock. */
+  const canMake = (id: string): number =>
+    Math.max(
+      0,
+      ...usable(id).map((rc) => {
+        const perItem: Record<string, number> = {};
+        for (const alts of rc.ingredients) {
+          const a = [...alts].sort((x, y) => (stock.get(y) ?? 0) - (stock.get(x) ?? 0))[0]!;
+          perItem[a] = (perItem[a] ?? 0) + 1;
+        }
+        return Math.floor(Math.min(...Object.entries(perItem).map(([a, n]) => (stock.get(a) ?? 0) / n))) * rc.result.count;
+      }),
+    );
 
   const take = (id: string, n: number): number => {
     const have = stock.get(id) ?? 0;
@@ -149,9 +203,13 @@ export function plan(
   const obtain = (id: string, n: number, depth: number, path: Set<string>): void => {
     let missing = take(id, n);
     if (missing <= 0) return;
-    const recipes = depth >= maxDepth || path.has(id) || PREFER_RAW.test(id) ? [] : usable(id, true);
+    let recipes = depth >= maxDepth || path.has(id) || PREFER_RAW.test(id) ? [] : usable(id, true);
+    cost(id);
+    // A raw material is only made from storage blocks that are there.
+    if (raw.has(id)) recipes = recipes.filter((rc) => rc.ingredients.every((alts) => alts.some((a) => (stock.get(a) ?? 0) > 0)));
     const next = new Set(path).add(id);
-    const slotCost = (a: string) => cost(a, depth + 1, new Set(next))[0];
+    // Something that is being made already cannot be an ingredient of itself.
+    const slotCost = (a: string) => (next.has(a) && (stock.get(a) ?? 0) === 0 ? Infinity : cost(a));
     const recipe = chooseRecipe(recipes, (alts) => Math.min(...alts.map(slotCost)));
     if (!recipe) {
       gather[id] = (gather[id] ?? 0) + missing;
@@ -160,7 +218,7 @@ export function plan(
     const times = Math.ceil(missing / recipe.result.count);
     const inputs: Record<string, number> = {};
     for (const alts of recipe.ingredients) {
-      const pick = chooseAlternative(alts, stock, slotCost);
+      const pick = chooseAlternative(alts, times, stock, inputs, (a) => (next.has(a) ? Infinity : madeCost(a)), canMake);
       inputs[pick] = (inputs[pick] ?? 0) + times;
     }
     for (const [input, need] of Object.entries(inputs)) obtain(input, need, depth + 1, next);
@@ -201,21 +259,24 @@ function chooseRecipe(recipes: Recipe[], slotCost: (alts: string[]) => number): 
   return best;
 }
 
-/** Prefer an alternative already in stock (most first), else the cheapest to make. */
-function chooseAlternative(alts: string[], stock: Map<string, number>, cost: (id: string) => number): string {
+/**
+ * The item for `need` more pieces of one ingredient slot, when `taken` is already spoken for by other
+ * slots of the recipe: what there is enough of (most first), else what the stock makes enough of, else
+ * the cheapest to make. Slots may
+ * differ, so three oak planks and a pile of spruce logs still make a chest.
+ */
+function chooseAlternative(alts: string[], need: number, stock: Map<string, number>, taken: Record<string, number>, made: (id: string) => number, canMake: (id: string) => number): string {
+  const left = (id: string) => (stock.get(id) ?? 0) - (taken[id] ?? 0);
+  const enough = alts.filter((a) => left(a) >= need).sort((a, b) => left(b) - left(a));
+  if (enough[0] !== undefined) return enough[0];
+  const spare = (id: string) => left(id) + canMake(id);
+  const makeable = alts.filter((a) => made(a) < Infinity && canMake(a) > 0 && spare(a) >= need).sort((a, b) => spare(b) - spare(a));
+  if (makeable[0] !== undefined) return makeable[0];
   let best = alts[0]!;
-  let bestHave = stock.get(best) ?? 0;
-  for (const a of alts) {
-    const have = stock.get(a) ?? 0;
-    if (have > bestHave) {
-      best = a;
-      bestHave = have;
-    }
-  }
-  if (bestHave > 0) return best;
   let bestCost = Infinity;
   for (const a of alts) {
-    const c = cost(a);
+    // A part of it may be there.
+    const c = made(a) * (1 - Math.max(0, left(a)) / need);
     if (c < bestCost) {
       best = a;
       bestCost = c;

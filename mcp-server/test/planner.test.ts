@@ -65,3 +65,37 @@ test("collectRecipes walks the graph breadth-first with one fetch per level", as
   assert.ok(cache.has("minecraft:oak_planks"));
   assert.ok(fetches.length <= 4, `levels fetched: ${fetches.length}`);
 });
+
+test("a graph full of loops is planned at once, and looped raw materials are gathered", () => {
+  // Every colour of wool can be dyed into every other one; white wool also comes from string.
+  const colours = Array.from({ length: 16 }, (_, i) => `minecraft:c${i}_wool`);
+  const recipe = (result: string, count: number, ingredients: string[][]): Recipe => ({ ref: `${result}${ingredients.length}`, known: false, type: "crafting", result: { id: result, count }, ingredients });
+  const recipes = [
+    ...colours.map((c, i) => recipe(c, 1, [[`minecraft:c${i}_dye`], colours.filter((o) => o !== c)])),
+    ...colours.map((_, i) => recipe(`minecraft:c${i}_dye`, 2, [colours.map((_c, k) => `minecraft:c${k}_dye`).filter((_c, k) => k !== i), [`minecraft:c${i}_flower`]])),
+    recipe(colours[0]!, 1, [["minecraft:string"], ["minecraft:string"], ["minecraft:string"], ["minecraft:string"]]),
+    recipe("minecraft:bed", 1, [[colours[0]!], [colours[0]!], [colours[0]!]]),
+    recipe("minecraft:bread", 1, [["minecraft:wheat"], ["minecraft:wheat"], ["minecraft:wheat"]]),
+    recipe("minecraft:wheat", 9, [["minecraft:hay_block"]]),
+    recipe("minecraft:hay_block", 1, Array.from({ length: 9 }, () => ["minecraft:wheat"])),
+  ];
+  const recipesFor = (id: string) => recipes.filter((r) => r.result.id === id);
+  const started = Date.now();
+  assert.deepEqual(plan("minecraft:bed", 1, {}, recipesFor).gather, { "minecraft:string": 12 });
+  assert.ok(Date.now() - started < 1000, "planned in no time");
+  assert.deepEqual(plan("minecraft:bread", 2, {}, recipesFor).gather, { "minecraft:wheat": 6 }, "wheat is grown, not unpacked from hay made of wheat");
+  const stocked = plan("minecraft:bread", 2, { "minecraft:hay_block": 1 }, recipesFor);
+  assert.deepEqual(stocked.gather, {});
+  assert.deepEqual(stocked.uses, { "minecraft:hay_block": 1 }, "unless there is hay");
+});
+
+test("slots of a recipe may take different woods", () => {
+  const planks = ["minecraft:oak_planks", "minecraft:spruce_planks"];
+  const recipes: Recipe[] = [
+    ...["oak", "spruce"].map((w) => ({ ref: w, known: true, type: "crafting", result: { id: `minecraft:${w}_planks`, count: 4 }, ingredients: [[`minecraft:${w}_log`]] })),
+    { ref: "chest", known: true, type: "crafting", result: { id: "minecraft:chest", count: 1 }, ingredients: Array.from({ length: 8 }, () => planks) },
+  ];
+  const p = plan("minecraft:chest", 1, { "minecraft:oak_planks": 3, "minecraft:oak_log": 1, "minecraft:spruce_log": 12 }, (id) => recipes.filter((r) => r.result.id === id));
+  assert.deepEqual(p.gather, {});
+  assert.equal(p.steps.at(-1)!.output.id, "minecraft:chest");
+});
