@@ -20,15 +20,16 @@ const MAX_TEXT = 500;
 const POLL_MS = 500;
 
 /** What the player said to the AI: only their own chat counts, never another player's. */
-export function requestOf(event: GameEvent, prefix: string): string | undefined {
+export function requestOf(event: GameEvent, prefix: string | string[]): string | undefined {
   const d = event.data ?? {};
   // Only the client reports self and kind; the server's copy of the same line has neither.
   if (event.type !== "chat" || d.self !== true || d.kind !== "chat" || typeof d.text !== "string") return undefined;
-  const text = prefix === "" ? d.text.replace(/^<[^>]{1,40}>\s*/, "").trim() : stripPrefix(d.text, prefix);
+  const prefixes = Array.isArray(prefix) ? prefix : [prefix];
+  const text = prefixes.includes("") ? d.text.replace(/^<[^>]{1,40}>\s*/, "").trim() : prefixes.map((p) => stripPrefix(d.text as string, p)).find((t) => t !== undefined);
   return text ? text.slice(0, MAX_TEXT) : undefined;
 }
 
-export async function listen(rt: AgentRuntime, hearing: Hearing, owner: string, opts: { seconds: number; prefix: string }): Promise<string> {
+export async function listen(rt: AgentRuntime, hearing: Hearing, owner: string, opts: { seconds: number; prefix: string | string[] }): Promise<string> {
   const until = Date.now() + opts.seconds * 1000;
   hearing.since ??= (await rt.body.events(["chat"], Number.MAX_SAFE_INTEGER, 1)).lastId;
   const watched = rt.jobs.running();

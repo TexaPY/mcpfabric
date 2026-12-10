@@ -1082,10 +1082,10 @@ export const AGENT_TOOLS: AgentToolDef[] = [
       'Wait until your user writes to you in the game chat (a line starting with the prefix, e.g. "@ai get some wood"), your player dies or your job ends; returns at once when that already happened since the last call. Call it in a loop to be talked to from inside the game: answer with show_message, do what was asked, listen again. Only the local player\'s own chat counts: it is your user speaking, other players are never reported.',
     inputSchema: {
       seconds: z.number().int().min(1).max(600).optional().default(50).describe("How long to wait. Clients that limit tool calls to a minute need 50 or less."),
-      prefix: z.string().max(20).optional().default("@ai").describe('What such a line starts with. "" takes every line the player writes: then answer only with show_message, since send_chat speaks as the player.'),
+      prefix: z.string().max(20).optional().describe('What such a line starts with; default "@ai" and the words in MCPFABRIC_CHANNEL_PREFIX. "" takes every line the player writes: then answer only with show_message, since send_chat speaks as the player.'),
     },
     annotations: READ,
-    run: (rt, session, args) => listen(rt, session.hearing, session.id, { seconds: args.seconds, prefix: args.prefix.trim() }),
+    run: (rt, session, args) => listen(rt, session.hearing, session.id, { seconds: args.seconds, prefix: args.prefix !== undefined ? args.prefix.trim() : listenPrefixes() }),
   },
   {
     name: "job_status",
@@ -1176,6 +1176,12 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     },
   },
 ];
+
+/** "@ai", and the names the user calls the AI by (MCPFABRIC_CHANNEL_PREFIX, comma-separated). */
+export function listenPrefixes(env: NodeJS.ProcessEnv = process.env): string[] {
+  const own = (env.MCPFABRIC_CHANNEL_PREFIX ?? "").split(",").map((p) => p.trim()).filter(Boolean);
+  return [...new Set(["@ai", ...own])];
+}
 
 const jobToolNames = () => AGENT_TOOLS.filter((t) => t.job && t.name !== "do_steps").map((t) => t.name);
 

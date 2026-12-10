@@ -328,6 +328,10 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     assert.match(await tool("listen_to_player", { seconds: 10 }), /a job ended:[\s\S]*waited/);
     world.events.push({ id: ++id, type: "self_death", data: {} });
     assert.match(await tool("listen_to_player", { seconds: 1 }), /your player died/);
+    chat("<Me> Claude, come here");
+    process.env.MCPFABRIC_CHANNEL_PREFIX = "claude, bot";
+    assert.match(await tool("listen_to_player", { seconds: 1 }), /"come here"/, "the name the player uses");
+    delete process.env.MCPFABRIC_CHANNEL_PREFIX;
     chat("<Me> no prefix needed");
     assert.match(await tool("listen_to_player", { seconds: 1, prefix: "" }), /"no prefix needed"/);
   },

@@ -312,6 +312,8 @@ const SPIDER = /:(cave_)?spider$/;
 const isCreeper = (e: NearbyEntity) => /:creeper$/.test(e.type);
 /** A creeper lights its fuse within 3 blocks; it goes out when the target is more than 7 away. */
 const CREEPER_NEAR = 6.5;
+/** Melee mobs are kept about this far off between blows. */
+const KEEP_FROM = 3.4;
 const FUSE_OUT = 7.3;
 /** Start backing off here: a little outside the reach, so the hit lands on the way out. */
 const KEEP_OFF = 3.6;
@@ -321,6 +323,48 @@ async function hostiles(rt: AgentRuntime, radius: number): Promise<NearbyEntity[
     return await rt.body.entities(radius, ["hostile"]);
   } catch {
     return []; // perception unavailable (older mod): no reflexes
+  }
+}
+
+/**
+ * A shield in the off hand, raised with the use key (the sword in the main hand has no use of its
+ * own). Raised, it stops arrows and blows from the front, but nothing can be hit, and walking is slow.
+ */
+class Shield {
+  private held?: boolean;
+  private up = false;
+
+  constructor(private readonly rt: AgentRuntime) {}
+
+  private async has(): Promise<boolean> {
+    this.held ??= await this.rt.body.equipment().then(
+      (e) => e.offHand?.id === "minecraft:shield",
+      () => false,
+    );
+    return this.held;
+  }
+
+  async raise(): Promise<void> {
+    if (this.up || !(await this.has())) return;
+    this.up = true;
+    // Not awaited: the answer waits until the game says whether it took.
+    void this.rt.body.startUsing().then(
+      (r) => {
+        if (r.ok === false) this.up = false;
+      },
+      () => (this.up = false),
+    );
+  }
+
+  /** Raised, or would be raised: then stepping back is not needed. */
+  async covers(): Promise<boolean> {
+    return this.has();
+  }
+
+  async lower(): Promise<void> {
+    if (!this.up) return;
+    this.up = false;
+    await this.rt.body.stopUsing().catch(() => undefined);
   }
 }
 
@@ -386,6 +430,9 @@ export class Guard {
     const deadline = Date.now() + 20_000;
     let hits = 0;
     let quietSince = Date.now();
+    const shield = new Shield(rt);
+    let side = Math.random() < 0.5;
+    let sideUntil = 0;
     try {
       while (Date.now() < deadline) {
         ctx.checkpoint();
@@ -396,15 +443,32 @@ export class Guard {
         if (!foe) break;
         if (foe.distance <= MELEE) quietSince = Date.now();
         else if (Date.now() - quietSince > 2500) break; // it keeps its distance
-        const tooClose = foe.distance < 2.4 && !this.ready && (await clearBehind(rt, self, foe));
-        await Promise.all([rt.body.lookAt({ x: foe.x, y: foe.y + 1, z: foe.z }), rt.body.setInput({ forward: false, back: tooClose })]);
+        // Learned from a player who survives such fights: keep moving and keep them about 4 blocks
+        // off between blows (back and to the side, changing sides), close in only for a full-strength hit.
+        if (Date.now() > sideUntil) {
+          side = !side;
+          sideUntil = Date.now() + 1200 + Math.random() * 800;
+        }
+        const crowded = foe.distance < KEEP_FROM;
+        const back = !this.ready && crowded && (await clearBehind(rt, self, foe));
+        const forward = this.ready && foe.distance > MELEE - 0.3 && foe.distance < 5;
+        const strafe = !this.ready && crowded;
+        await Promise.all([
+          rt.body.lookAt({ x: foe.x, y: foe.y + 1, z: foe.z }),
+          rt.body.setInput({ forward, back, left: strafe && side, right: strafe && !side, sprint: forward }),
+        ]);
         if (foe.distance <= MELEE && this.ready) {
+          await shield.lower();
           this.readyAt = Date.now() + cooldownMs(weapon ?? inHand(inv));
           if ((await rt.body.attack(foe.uuid).catch(() => ({ ok: false }))).ok !== false) hits++;
+        } else {
+          // Covered while the next blow is not ready yet.
+          await shield.raise();
         }
         await ctx.sleep(50);
       }
     } finally {
+      await shield.lower();
       await rt.body.stopMoving().catch(() => undefined);
       if (weapon && weapon.slot !== inv.selectedSlot) await rt.body.selectHotbar(inv.selectedSlot).catch(() => undefined);
     }
@@ -419,7 +483,7 @@ export class Guard {
     const shot = this.health !== undefined && health < this.health;
     this.health = health;
     // One this close will shoot any moment: the first strike is worth an arrow or two.
-    if (!(shot || (archer.distance <= 8 && health > 12)) || Date.now() < this.archerAgainAt) return false;
+    if (!(shot || (archer.distance <= 12 && health > 12)) || Date.now() < this.archerAgainAt) return false;
     const { rt, ctx } = this;
     const brave = health > 8;
     ctx.log(`${shot ? "shot at by a" : "close to a"} ${shortId(archer.type)} @ ${fmtPos(archer)}: ${brave ? "going for it" : "getting away"}`);
@@ -430,6 +494,7 @@ export class Guard {
     if (weapon) await rt.body.selectHotbar(weapon.slot);
     const deadline = Date.now() + 20_000;
     let goal: Pos | undefined;
+    const shield = new Shield(rt);
     try {
       while (Date.now() < deadline) {
         ctx.checkpoint();
@@ -449,13 +514,17 @@ export class Guard {
         if (foe.distance <= MELEE) {
           await rt.body.lookAt({ x: foe.x, y: foe.y + 1, z: foe.z });
           if (this.ready) {
+            await shield.lower();
             this.readyAt = Date.now() + cooldownMs(weapon ?? inHand(inv));
             await rt.body.attack(foe.uuid).catch(() => undefined);
           }
+          else await shield.raise();
           // Stay on it: archers back away to shoot again.
           await rt.body.setInput({ forward: foe.distance > 1.8 });
           goal = undefined;
         } else if (!goal || distance(goal, foe) > 1.5 || !(await rt.body.navStatus()).active) {
+          // Run, shield down: behind it the walk is slow, and the others shoot from the side.
+          await shield.lower();
           await rt.body.stopMoving();
           try {
             await rt.body.pathTo({ x: Math.floor(foe.x), y: Math.floor(foe.y + 0.2), z: Math.floor(foe.z) }, { reachRadius: 1.5, sprint: true, timeoutSeconds: 10, allowDig: false, allowPillar: false });
@@ -470,6 +539,7 @@ export class Guard {
         await ctx.sleep(80);
       }
     } finally {
+      await shield.lower();
       await rt.body.stopMoving().catch(() => undefined);
       if (weapon && weapon.slot !== inv.selectedSlot) await rt.body.selectHotbar(inv.selectedSlot).catch(() => undefined);
     }
