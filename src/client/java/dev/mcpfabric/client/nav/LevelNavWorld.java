@@ -108,6 +108,20 @@ public final class LevelNavWorld implements NavWorld {
 		return ticks;
 	}
 
+	/**
+	 * The cell the player's feet are in for the planner. On a block lower than a full one (farmland, a
+	 * dirt path, soul sand, a slab) the position is inside that block's own cell, where nobody can stand:
+	 * the feet belong to the cell above it.
+	 */
+	public static BlockPos feet(ClientLevel level, LocalPlayer p) {
+		BlockPos pos = p.blockPosition();
+		if (!p.onGround()) return pos;
+		VoxelShape shape = level.getBlockState(pos).getCollisionShape(level, pos);
+		// Up to 0.2 (carpet, thin snow) the planner walks through the cell itself.
+		boolean onTop = !shape.isEmpty() && shape.max(Direction.Axis.Y) > 0.2 && p.getY() >= pos.getY() + shape.max(Direction.Axis.Y) - 0.01;
+		return onTop ? pos.above() : pos;
+	}
+
 	/** Whether the item can be placed under the player to pillar up. */
 	public static boolean throwaway(ItemStack stack) {
 		return !stack.isEmpty() && THROWAWAY.contains(stack.getItem());

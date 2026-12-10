@@ -29,7 +29,7 @@ public final class NavHandlers {
 			Gates.playerControl();
 			LocalPlayer p = ClientMc.player();
 			ClientLevel level = ClientMc.level();
-			BlockPos start = p.blockPosition();
+			BlockPos start = LevelNavWorld.feet(level, p);
 			BlockPos goal = BlockPos.containing(ctx.getDouble("x"), ctx.getDouble("y"), ctx.getDouble("z"));
 			double reach = ctx.optDouble("reachRadius", 1.0);
 			boolean sprint = ctx.optBool("sprint", false);

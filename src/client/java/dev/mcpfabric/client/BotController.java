@@ -548,6 +548,16 @@ public final class BotController {
 		} else if (node.getY() > p.getY() + 0.4) {
 			jumpOnceTicks = Math.max(jumpOnceTicks, 1);
 		}
+		if (move == NavPlanner.Move.FALL) {
+			boolean settled = p.onGround() || p.isInWater() || p.onClimbable();
+			// Come down over the node: the next one only counts from there, and pushing on in the air
+			// would carry the player past the ledge into a deeper drop.
+			if (!settled) {
+				fwd = horiz > 0.25;
+				sprint = false;
+			}
+			if (!settled || p.getY() > node.getY() + 0.6) return;
+		}
 		if (horiz < 0.55) advance(p);
 	}
 
@@ -699,7 +709,7 @@ public final class BotController {
 
 	/** Re-checks the planner's digging rules against the world as it is now. */
 	private static boolean safeToDig(ClientLevel level, LocalPlayer p, BlockPos pos, BlockState s) {
-		if (pos.equals(p.blockPosition().below())) return false;
+		if (pos.equals(LevelNavWorld.feet(level, p).below())) return false;
 		if (s.getDestroySpeed(level, pos) < 0 || s.hasBlockEntity() || !s.getFluidState().isEmpty()) return false;
 		for (Direction d : Direction.values()) {
 			if (!level.getFluidState(pos.relative(d)).isEmpty()) return false;
