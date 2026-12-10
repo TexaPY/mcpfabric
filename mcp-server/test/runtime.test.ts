@@ -8,6 +8,7 @@ import { z } from "zod";
 import { JobManager } from "../src/agent/jobs.js";
 import { AgentRuntime } from "../src/agent/runtime.js";
 import { AGENT_TOOLS, AgentSession } from "../src/agent/tools.js";
+import { chooseFuel } from "../src/agent/skills.js";
 import { FakeWorld, vanillaRecipes } from "./fake-world.js";
 
 function setup(world = new FakeWorld()) {
@@ -122,12 +123,10 @@ test("collect_blocks walks onto drops that are not at arm's length and fights of
   const { world, tool } = setup();
   world.set({ x: 6, y: 64, z: 2 }, "minecraft:oak_log").set({ x: -5, y: 64, z: 7 }, "minecraft:oak_log");
   world.mobs.push({ uuid: "zombie-1", type: "minecraft:zombie", x: 2, y: 64, z: 1, health: 20 });
-  world.mobs.push({ uuid: "creeper-1", type: "minecraft:creeper", x: 1, y: 64, z: 0, health: 20 });
   const out = await tool("collect_blocks", { blocks: ["oak_log"], count: 2, waitSeconds: 30 });
   assert.match(out, /\[done\][\s\S]*broke 2\/2 oak_log; inventory \+oak_log×2/);
   assert.equal(world.drops.length, 0, "every drop was picked up");
   assert.ok(world.calls.includes("attack:zombie-1"), "the zombie in reach was attacked");
-  assert.ok(!world.calls.includes("attack:creeper-1"), "creepers are left alone");
 });
 
 test("collect_blocks waits for a falling drop to land before walking to it", async () => {
@@ -265,4 +264,95 @@ test("the agent database is created on first use, not at startup", async () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("jobs eat when hungry, the food that fits, and keep the tool in hand", async () => {
+  const { world, tool } = setup();
+  world.give("minecraft:stone_pickaxe", 1, 0).give("minecraft:rotten_flesh", 3, 1).give("minecraft:apple", 2, 2).give("minecraft:bread", 2, 12);
+  world.player.food = 11;
+  const out = await tool("travel_to", { x: 12, z: 0, waitSeconds: 30 });
+  assert.match(out, /\[done\][\s\S]*ate bread \(food 11 → 16\)/);
+  assert.deepEqual(world.calls.filter((c) => c.startsWith("eat:")), ["eat:minecraft:bread"], "once is enough, and nothing rotten");
+  assert.equal(world.slots.get(0)?.id, "minecraft:stone_pickaxe");
+  assert.equal(world.slots.get(12)?.count, 1, "the rest of the bread is back in its slot");
+  assert.equal(world.player.selected, 0);
+});
+
+test("a job fights back with the sword and then holds its tool again", async () => {
+  const { world, tool } = setup();
+  world.give("minecraft:stone_pickaxe", 1, 0).give("minecraft:wooden_axe", 1, 1).give("minecraft:iron_sword", 1, 2);
+  world.mobs.push({ uuid: "zombie-1", type: "minecraft:zombie", x: 2, y: 64, z: 1, health: 5 });
+  world.mobs.push({ uuid: "enderman-1", type: "minecraft:enderman", x: 1, y: 64, z: 1, health: 40 });
+  world.set({ x: 3, y: 64, z: 0 }, "minecraft:stone");
+  const selected: number[] = [];
+  const call = world.call.bind(world);
+  world.call = async (method: string, params: Record<string, unknown> = {}) => {
+    if (method === "interact.attackEntity") selected.push(world.player.selected);
+    return call(method, params) as never;
+  };
+  const out = await tool("collect_blocks", { blocks: ["stone"], count: 1, waitSeconds: 30 });
+  assert.match(out, /\[done\]/);
+  assert.deepEqual(selected, [2], "one hit, with the sword");
+  assert.equal(world.player.selected, 0);
+  assert.equal(world.mobs[0]?.uuid, "enderman-1", "an enderman that did nothing is left alone");
+});
+
+test("craft_item plans through locked recipes that its own steps unlock", async () => {
+  const world = new FakeWorld();
+  world.recipes = vanillaRecipes().map((r) => (r.result.id === "minecraft:stick" ? { ...r, known: false } : r));
+  world.give("minecraft:oak_log", 1, 0);
+  const call = world.call.bind(world);
+  world.call = async (method: string, params: Record<string, unknown> = {}) => {
+    // Having planks unlocks sticks.
+    if (method === "recipes.query" && world.count("minecraft:oak_planks") > 0) world.recipes = world.recipes.map((r) => ({ ...r, known: true }));
+    return call(method, params) as never;
+  };
+  const { tool } = setup(world);
+  assert.match(await tool("craft_item", { item: "stick", waitSeconds: 30 }), /\[done\]/);
+  assert.equal(world.count("minecraft:stick"), 4);
+});
+
+test("do_steps stops at a failed step, skips an optional one and refuses bad steps up front", async () => {
+  const { world, tool } = setup();
+  world.set({ x: 4, y: 64, z: 2 }, "minecraft:oak_log");
+  const log = { tool: "collect_blocks", args: { blocks: ["oak_log"], count: 1 } };
+  const out = await tool("do_steps", { steps: [{ tool: "sleep_in_bed", optional: true }, log, { tool: "craft_item", args: { item: "nothing" } }, { tool: "eat_food" }], waitSeconds: 30 });
+  assert.match(out, /\[failed\]/);
+  assert.match(out, /1\/4 sleep_in_bed ✗ it is day[\s\S]*2\/4 collect_blocks ✓[\s\S]*3\/4 craft_item ✗ missing materials[\s\S]*not done: eat_food/);
+  await assert.rejects(tool("do_steps", { steps: [log, { tool: "recall" }] }), /step 2: recall is not a job tool/);
+  await assert.rejects(tool("do_steps", { steps: [{ tool: "collect_blocks", args: { blocks: ["oak_log"] } }] }), /step 1 \(collect_blocks\): count/);
+  await assert.rejects(tool("do_steps", { steps: [{ tool: "do_steps", args: { steps: [log] } }] }), /not a job tool/);
+});
+
+test("beds are only used where they do not explode", async () => {
+  const { world, tool } = setup();
+  world.dayTime = 14_000;
+  world.player.dimension = "minecraft:the_nether";
+  world.set({ x: 2, y: 64, z: 1 }, "minecraft:red_bed");
+  assert.match(await tool("sleep_in_bed", { waitSeconds: 10 }), /\[failed\][\s\S]*beds explode/);
+  assert.ok(!world.calls.includes("interact.placeBlock"));
+});
+
+test("fuel: coal before wood, and never what later steps need", () => {
+  assert.deepEqual(chooseFuel({ "minecraft:oak_planks": 9, "minecraft:coal": 2 }, {}, 9), { id: "minecraft:coal", count: 2 });
+  assert.deepEqual(chooseFuel({ "minecraft:oak_planks": 5, "minecraft:coal": 1 }, { "minecraft:coal": 1 }, 3), { id: "minecraft:oak_planks", count: 2 });
+  assert.equal(chooseFuel({ "minecraft:oak_planks": 5, "minecraft:warped_planks": 9 }, { "minecraft:oak_planks": 4 }, 3), undefined);
+});
+
+test("a job leaves a creeper's range between hits, then goes on with its work", async () => {
+  const { world, tool } = setup();
+  world.set({ x: 4, y: 64, z: 2 }, "minecraft:oak_log");
+  world.mobs.push({ uuid: "creeper-1", type: "minecraft:creeper", x: 2, y: 64, z: 0, health: 14 });
+  world.mobStep = 1.5;
+  let farthest = 0;
+  const call = world.call.bind(world);
+  world.call = async (method: string, params: Record<string, unknown> = {}) => {
+    const creeper = world.mobs[0];
+    if (creeper) farthest = Math.max(farthest, Math.hypot(creeper.x - world.player.x, creeper.z - world.player.z));
+    return call(method, params) as never;
+  };
+  const out = await tool("collect_blocks", { blocks: ["oak_log"], count: 1, waitSeconds: 40 });
+  assert.match(out, /keeping away/);
+  assert.match(out, /\[done\][\s\S]*broke 1\/1 oak_log/);
+  assert.ok(farthest > 7, `it got out of the fuse range (${farthest.toFixed(1)})`);
 });

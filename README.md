@@ -387,7 +387,8 @@ claude --dangerously-load-development-channels server:mcpfabric
 **agent runtime** ([docs/AGENT.md](docs/AGENT.md)) — persistent per-world memory, goals, map and background jobs:
 `agent_brief`, `observe`, `map_view`, `surroundings` (mobs, items and places relative to your view), `remember`, `recall`, `memory_update`, `memory_verify`,
 `goal_add`, `goal_update`, `goal_list`, `plan_craft`, `get_recipes`, `explore_next`,
-jobs `travel_to` / `explore` / `collect_blocks` / `craft_item` with `job_status` / `job_cancel`,
+jobs `travel_to` / `explore` / `collect_blocks` / `craft_item` (crafting and smelting) / `fight_mobs` / `follow_entity` /
+`sleep_in_bed` / `eat_food` / `equip_armor`, or several in a row with `do_steps`, with `job_status` / `job_cancel`,
 `open_container` / `container_transfer` / `close_container`, building from a plan:
 `build_plan`, `build_verify`, `build_structure`, `import_schematic` / `export_schematic` (WorldEdit `.schem` files up to 64×64×64, in `~/.mcpfabric/schematics`); `open_dashboard` shows a live
 panel (position, vitals, job, map, goals, inventory and a STOP button) in hosts that render
@@ -431,7 +432,7 @@ test("the shop sells a sword", async () => {
 
 - "Look around and describe what's nearby" → `get_self` + `describe_scene` (+ `screenshot` for a vision model).
 - "Walk to these coordinates and mine diamonds" → `find_blocks` → `navigate_to` → `break_block`.
-- "Get a stone pickaxe" → `plan_craft` → `collect_blocks` (logs, stone) → `craft_item`; progress is
+- "Get a stone pickaxe" → `do_steps` (`collect_blocks` logs, `craft_item`, `collect_blocks` stone, `craft_item`); progress is
   kept in the goal tree and memory, so a later session resumes with `agent_brief`.
 - "What's happening on the server" → `list_players` + `poll_events`.
 - "Build a house" → `build_plan` (palette + layers, doorways marked as must-stay-empty, spots that must

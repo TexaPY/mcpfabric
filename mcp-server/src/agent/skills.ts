@@ -40,11 +40,12 @@ import type { Memory } from "./memory.js";
 import { poiTitle } from "./observe.js";
 import { collectRecipes, formatPlan, plan, type PlanStep } from "./planner.js";
 import type { AgentRuntime } from "./runtime.js";
+import { Guard, vitals, waitFor } from "./survival.js";
 import { chunkOf } from "./worldmap.js";
 
 /** Eye height of a standing player and vanilla survival block reach. */
 const EYE = 1.62;
-const REACH = 4.5;
+export const REACH = 4.5;
 /** Horizontal length of one navigation segment; the A* walker has a bounded node budget. */
 const SEGMENT = 40;
 
@@ -52,64 +53,14 @@ export const eyeOf = (s: Pos): Pos => ({ x: s.x, y: s.y + EYE, z: s.z });
 export const centerOf = (b: Pos): Pos => ({ x: b.x + 0.5, y: b.y + 0.5, z: b.z + 0.5 });
 const posKey = (p: Pos) => `${Math.floor(p.x)},${Math.floor(p.y)},${Math.floor(p.z)}`;
 
-function isNotFound(err: unknown): boolean {
+export function isNotFound(err: unknown): boolean {
   return err instanceof BridgeError && err.code === "not_found";
 }
 
-/** Poll `check` every 200 ms until it returns true or `timeoutMs` passes. */
-export async function waitFor(ctx: JobContext, check: () => Promise<boolean>, timeoutMs: number, everyMs = 200): Promise<boolean> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (await check()) return true;
-    await ctx.sleep(everyMs);
-  }
-  return check();
-}
-
-/** Stop the job when health is low: the model should retreat or heal instead of pressing on. */
-async function vitals(rt: AgentRuntime, minHealth: number): Promise<SelfState> {
-  const s = await rt.body.self();
-  if (s.health <= minHealth) {
-    throw new JobFailure(`stopped for safety: health ${s.health.toFixed(0)}/${s.maxHealth.toFixed(0)} (limit ${minHealth}) — retreat, eat or heal first`);
-  }
-  return s;
-}
-
 /**
- * Self-defence reflex for jobs: hit a hostile mob in melee range (never a creeper — hitting one
- * does not stop the fuse). Mobs otherwise push the bot around until navigation gives up.
+ * Wait for the active navigation to end. Returns its final state, or `stuck` / `timeout`, or
+ * `interrupted` when a creeper made the bot leave its path: plan again from where it is now.
  */
-export class Guard {
-  private last = 0;
-
-  constructor(
-    private readonly rt: AgentRuntime,
-    private readonly ctx: JobContext,
-  ) {}
-
-  /** Attack once if something hostile is close; returns whether it did. Rate-limited to the attack cooldown. */
-  async check(): Promise<boolean> {
-    if (Date.now() - this.last < 650) return false;
-    this.last = Date.now();
-    let mobs: NearbyEntity[];
-    try {
-      mobs = await this.rt.body.entities(5, ["hostile"]);
-    } catch {
-      return false; // perception unavailable (older mod): no reflex
-    }
-    const target = mobs.find((m) => m.distance <= 3.2 && !/creeper/.test(m.type));
-    if (!target) return false;
-    try {
-      if ((await this.rt.body.attack(target.uuid)).ok === false) return false; // out of reach
-    } catch {
-      return false;
-    }
-    this.ctx.log(`hit ${shortId(target.type)} @ ${fmtPos(target)}`);
-    return true;
-  }
-}
-
-/** Wait for the active navigation to end. Returns its final state, or `stuck` / `timeout`. */
 export async function waitNavigation(rt: AgentRuntime, ctx: JobContext, timeoutMs: number): Promise<string> {
   const deadline = Date.now() + timeoutMs;
   const guard = new Guard(rt, ctx);
@@ -118,7 +69,9 @@ export async function waitNavigation(rt: AgentRuntime, ctx: JobContext, timeoutM
   let lastProgress = Date.now();
   for (;;) {
     await ctx.sleep(250);
-    if (await guard.check()) lastProgress = Date.now(); // fighting back is not being stuck
+    const reflex = await guard.check();
+    if (reflex === "moved") return "interrupted";
+    if (reflex === "hit") lastProgress = Date.now(); // fighting back is not being stuck
     const st = await rt.body.navStatus();
     if (!st.active) return st.state;
     // A finished step is progress even on a detour; digging and pillaring are bounded by the walker itself.
@@ -225,7 +178,7 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
   let segments = 0;
   for (let i = 0; i < 300; i++) {
     ctx.checkpoint();
-    const self = await vitals(rt, minHealth);
+    const self = await vitals(rt, ctx, minHealth);
     const left = distance(self, target);
     ctx.progress(`${fmtDistance(left)} to ${fmtPos(target)}`);
     if (left <= reach + 0.75) return `arrived near ${fmtPos(target)} after ${segments} segment${segments === 1 ? "" : "s"}`;
@@ -255,7 +208,7 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
     segments++;
     if (end === "reached") {
       failures = 0;
-    } else {
+    } else if (end !== "interrupted") {
       failures++;
       ctx.log(`segment toward ${fmtPos(started.pos)} ended: ${end}`);
       if (failures >= 4) throw new JobFailure(`navigation keeps failing near ${fmtPos(self)} (${end})`);
@@ -337,7 +290,7 @@ export interface CollectOptions {
 /** Buried blocks are only tunnelled to when this close: a long tunnel is better planned by the model. */
 const BURIED_RANGE = 16;
 
-function itemDelta(before: Record<string, number>, after: Record<string, number>): Record<string, number> {
+export function itemDelta(before: Record<string, number>, after: Record<string, number>): Record<string, number> {
   const out: Record<string, number> = {};
   for (const [id, n] of Object.entries(after)) {
     const d = n - (before[id] ?? 0);
@@ -369,7 +322,7 @@ export async function collect(rt: AgentRuntime, ctx: JobContext, opts: CollectOp
     ctx.checkpoint();
     if (Date.now() > deadline) throw new JobFailure(await done("time limit reached"));
     await guard.check();
-    const self = await vitals(rt, minHealth);
+    const self = await vitals(rt, ctx, minHealth);
     const eye = eyeOf(self);
     const { scan } = await rt.observe({ radius: Math.max(1, Math.ceil(radius / 16)), find: ids, findLimit: 64 });
     const candidates = (scan.found ?? []).filter((b) => !skip.has(posKey(b)) && distance(b, self) <= radius);
@@ -407,7 +360,7 @@ export async function collect(rt: AgentRuntime, ctx: JobContext, opts: CollectOp
       ctx.progress(`${tunnel ? "tunnelling" : "walking"} to ${shortId(probe.id)} @ ${fmtPos(block)}`);
       try {
         await rt.body.pathTo(block, { reachRadius: tunnel ? 1.5 : 3.5, timeoutSeconds: tunnel ? 90 : 40, allowDig: dig });
-        await waitNavigation(rt, ctx, tunnel ? 95_000 : 45_000);
+        if ((await waitNavigation(rt, ctx, tunnel ? 95_000 : 45_000)) === "interrupted") continue;
       } catch (err) {
         if (!isNotFound(err)) throw err;
       }
@@ -425,11 +378,17 @@ export async function collect(rt: AgentRuntime, ctx: JobContext, opts: CollectOp
     await rt.body.lookAt(centre);
     await rt.body.breakBlock(block);
     const limitMs = Math.min(30_000, 3000 + (probe.hardness ?? 1) * 6000);
-    const broke = await waitFor(ctx, async () => {
-      await guard.check();
+    let interrupted = false;
+    const isGone = async () => {
       const [b] = await rt.body.blocks([block]);
       return !!b && (b.air === true || b.id !== probe.id);
+    };
+    const broke = await waitFor(ctx, async () => {
+      interrupted = (await guard.check()) === "moved";
+      return (await isGone()) || interrupted;
     }, limitMs);
+    // Driven off before it broke: come back for it.
+    if (interrupted && !(await isGone())) continue;
     if (!broke) {
       await rt.body.stopBreaking().catch(() => undefined);
       skip.add(posKey(block));
@@ -519,7 +478,7 @@ async function walkToDrop(rt: AgentRuntime, ctx: JobContext, target: Pos, allowD
   }
 }
 
-function totalItems(counts: Record<string, number>): number {
+export function totalItems(counts: Record<string, number>): number {
   return Object.values(counts).reduce((a, b) => a + b, 0);
 }
 
@@ -600,7 +559,7 @@ export async function holdItem(rt: AgentRuntime, item: string): Promise<void> {
 }
 
 /** Place a block from the inventory on free ground next to the player. */
-async function placeNextToPlayer(rt: AgentRuntime, ctx: JobContext, item: string): Promise<Pos> {
+export async function placeNextToPlayer(rt: AgentRuntime, ctx: JobContext, item: string): Promise<Pos> {
   const self = await rt.body.self();
   const fx = Math.floor(self.x);
   const fy = Math.floor(self.y);
@@ -690,12 +649,159 @@ async function runCraftStep(rt: AgentRuntime, ctx: JobContext, step: PlanStep): 
   ctx.log(`crafted ${shortId(id)} ×${produced}`);
 }
 
+/** The step with its recipe unlocked; the server tells the client a moment after the items arrive. */
+async function unlocked(rt: AgentRuntime, ctx: JobContext, step: PlanStep): Promise<PlanStep> {
+  if (step.recipe.known) return step;
+  const same = (r: Recipe) => r.known && r.type === step.recipe.type && JSON.stringify(r.ingredients) === JSON.stringify(step.recipe.ingredients);
+  let recipe: Recipe | undefined;
+  await waitFor(ctx, async () => {
+    recipe = (await rt.body.recipes([step.output.id])).find(same);
+    return recipe !== undefined;
+  }, 3000, 300);
+  if (!recipe) {
+    throw new JobFailure(`the recipe for ${shortId(step.output.id)} is still locked: pick up one of its ingredients first, the recipe book cannot place it yet`);
+  }
+  return { ...step, recipe };
+}
+
+// ----- smelt ------------------------------------------------------------------------------------
+
+/** Recipe type → the block that runs it and the time one item takes. Campfires are left to the model. */
+const STATIONS: Record<string, { block: string; seconds: number }> = {
+  smelting: { block: "minecraft:furnace", seconds: 10 },
+  blasting: { block: "minecraft:blast_furnace", seconds: 5 },
+  smoking: { block: "minecraft:smoker", seconds: 5 },
+};
+/** Furnace menus: input, fuel, result, then the player's main inventory and hotbar. */
+const INPUT = 0;
+const FUEL = 1;
+const RESULT = 2;
+
+/** How many items one piece burns for (at 10 s each), best fuel first. Wood comes last: it is worth more as wood. */
+const FUELS: [RegExp, number][] = [
+  [/:(coal|charcoal)$/, 8],
+  [/:blaze_rod$/, 12],
+  [/:dried_kelp_block$/, 20],
+  [/:coal_block$/, 80],
+  [/:(?!crimson_|warped_)\w+_planks$/, 1.5],
+  [/:(?!crimson_|warped_)\w+_(log|wood)$/, 1.5],
+  [/:stick$/, 0.5],
+];
+
+/** The fuel to burn for `items` pieces without touching what `keep` still needs. */
+export function chooseFuel(have: Record<string, number>, keep: Record<string, number>, items: number): { id: string; count: number } | undefined {
+  for (const [pattern, burns] of FUELS) {
+    for (const [id, n] of Object.entries(have)) {
+      const count = Math.ceil(items / burns);
+      if (pattern.test(id) && n - (keep[id] ?? 0) >= count) return { id, count };
+    }
+  }
+  return undefined;
+}
+
+/** Everything the given steps take in (over-estimated: their intermediates count too). */
+function reserved(steps: PlanStep[]): Record<string, number> {
+  const keep: Record<string, number> = {};
+  for (const s of steps) for (const [id, n] of Object.entries(s.inputs)) keep[id] = (keep[id] ?? 0) + n;
+  return keep;
+}
+
+/** Put exactly `count` of `item` from the inventory into a slot of the open furnace. */
+async function loadSlot(rt: AgentRuntime, item: string, count: number, slot: number): Promise<void> {
+  let left = count;
+  while (left > 0) {
+    const inv = await rt.body.inventory();
+    const stack = [...inv.hotbar, ...inv.main].find((i) => i.id === item);
+    if (!stack) throw new JobFailure(`ran out of ${shortId(item)} while loading the furnace`);
+    const from = stack.slot < 9 ? 30 + stack.slot : 3 + stack.slot - 9;
+    await rt.body.containerClick(from, "pickup");
+    if (stack.count <= left) {
+      await rt.body.containerClick(slot, "pickup");
+    } else {
+      for (let i = 0; i < left; i++) await rt.body.containerClick(slot, "pickup", 1);
+      await rt.body.containerClick(from, "pickup");
+    }
+    left -= Math.min(stack.count, left);
+  }
+}
+
+const inSlot = (st: ContainerState, slot: number) => st.slots.find((s) => s.slot === slot);
+
+/** Walk up to the station and open it. */
+async function openStation(rt: AgentRuntime, ctx: JobContext, at: Pos): Promise<ContainerState> {
+  const self = await rt.body.self();
+  if (distance(eyeOf(self), centerOf(at)) > REACH - 0.3) await travel(rt, ctx, at, { reach: 3 });
+  return (await openContainerAt(rt, ctx, at)).state;
+}
+
+/** A free furnace (or smoker, blast furnace) nearby, else one placed from the inventory, left open. */
+async function freeStation(rt: AgentRuntime, ctx: JobContext, block: string): Promise<Pos> {
+  const { scan, at } = await rt.observe({ radius: 2, find: [block], findLimit: 8 });
+  const near = (scan.found ?? []).filter((b) => distance(b, at) <= 32).sort((a, b) => distance(a, at) - distance(b, at));
+  for (const spot of near.slice(0, 4)) {
+    const st = await openStation(rt, ctx, spot);
+    // Somebody else's batch stays where it is.
+    if (!inSlot(st, INPUT) && !inSlot(st, RESULT)) return spot;
+    await rt.body.containerClose();
+  }
+  if (!((await rt.body.itemCounts())[block] ?? 0)) {
+    const busy = near.length > 0 ? `the ${near.length} within 32 blocks are in use` : "none within 32 blocks";
+    throw new JobFailure(`this step needs a ${shortId(block)}: ${busy} and none in the inventory${block === "minecraft:furnace" ? " (craft one from 8 cobblestone)" : ""}`);
+  }
+  const placed = await placeNextToPlayer(rt, ctx, block);
+  await openStation(rt, ctx, placed);
+  return placed;
+}
+
+async function runSmeltStep(rt: AgentRuntime, ctx: JobContext, step: PlanStep, keep: Record<string, number>): Promise<void> {
+  const { block, seconds } = STATIONS[step.recipe.type]!;
+  const id = step.output.id;
+  const guard = new Guard(rt, ctx);
+  for (const [input, total] of Object.entries(step.inputs)) {
+    for (let done = 0; done < total; ) {
+      const batch = Math.min(64, total - done);
+      const fuel = chooseFuel(await rt.body.itemCounts(), { ...keep, [input]: (keep[input] ?? 0) + total - done }, batch);
+      if (!fuel) throw new JobFailure(`no fuel to spare for ${batch} ${shortId(input)}: get ${Math.ceil(batch / 8)} coal or charcoal`);
+      const station = await freeStation(rt, ctx, block);
+      await loadSlot(rt, fuel.id, fuel.count, FUEL);
+      await loadSlot(rt, input, batch, INPUT);
+      ctx.log(`put ${batch} ${shortId(input)} and ${fuel.count} ${shortId(fuel.id)} into the ${shortId(block)} @ ${fmtPos(station)}`);
+
+      let taken = 0;
+      let stalls = 0;
+      while (taken < batch) {
+        // Wait beside it with the menu closed, so the reflexes can act.
+        await rt.body.containerClose();
+        const until = Date.now() + (batch - taken) * seconds * 1000 + 1000;
+        while (Date.now() < until) {
+          ctx.progress(`smelting ${shortId(id)}: ${done + taken}/${total}, about ${Math.ceil((until - Date.now()) / 1000)} s left`);
+          await ctx.sleep(Math.min(500, Math.max(50, until - Date.now())));
+          await guard.check();
+        }
+        const st = await openStation(rt, ctx, station);
+        const result = inSlot(st, RESULT);
+        if (result) {
+          await rt.body.containerClick(RESULT, "quick_move");
+          taken += result.count / step.recipe.result.count;
+          stalls = 0;
+        } else if (++stalls >= 2) {
+          if (inSlot(st, INPUT)) await rt.body.containerClick(INPUT, "quick_move");
+          throw new JobFailure(`the ${shortId(block)} at ${fmtPos(station)} stopped after ${taken}/${batch} ${shortId(id)}`);
+        }
+      }
+      await rt.body.containerClose();
+      done += batch;
+    }
+  }
+  ctx.log(`smelted ${shortId(id)} ×${step.output.count}`);
+}
+
 export interface CraftOptions {
   item: string;
   count: number;
 }
 
-/** Craft `count` × `item`, including intermediate products, using recipe-book placement. */
+/** Make `count` × `item`, including intermediate products: the recipe book for crafting, a furnace for smelting. */
 export async function craft(rt: AgentRuntime, ctx: JobContext, opts: CraftOptions): Promise<string> {
   const item = fullId(opts.item);
   // Fresh recipes every run: collecting items unlocks recipes while the game is running.
@@ -704,18 +810,24 @@ export async function craft(rt: AgentRuntime, ctx: JobContext, opts: CraftOption
   await collectRecipes(item, fetch, cache);
   const recipesFor = (id: string) => cache.get(id) ?? [];
   const inventory = await rt.body.itemCounts();
-  const p = plan(item, opts.count, inventory, recipesFor, { knownOnly: true });
+  let p = plan(item, opts.count, inventory, recipesFor, { knownOnly: true });
+  if (p.locked.length > 0 && Object.keys(p.gather).length > 0) {
+    // Making the first parts unlocks the rest (planks → sticks → tools): plan with every recipe, and
+    // look again before each step.
+    const open = plan(item, opts.count, inventory, recipesFor);
+    if (Object.keys(open.gather).length === 0) p = open;
+  }
   let steps = p.steps;
   let shown = formatPlan(p);
 
   // A 3×3 recipe with no crafting table around: make one first from the same materials.
   if (Object.keys(p.gather).length === 0 && p.steps.some((s) => s.needsTable) && !(await tableAvailable(rt))) {
     await collectRecipes(TABLE, fetch, cache);
-    const tablePlan = plan(TABLE, 1, inventory, recipesFor, { knownOnly: true });
+    const tablePlan = plan(TABLE, 1, inventory, recipesFor);
     const rest = { ...inventory };
     for (const [id, n] of Object.entries(tablePlan.uses)) rest[id] = (rest[id] ?? 0) - n;
     for (const [id, n] of Object.entries(tablePlan.leftovers)) rest[id] = (rest[id] ?? 0) + n;
-    const after = plan(item, opts.count, rest, recipesFor, { knownOnly: true });
+    const after = plan(item, opts.count, rest, recipesFor);
     shown = `${formatPlan(tablePlan)}\n${formatPlan(after)}`;
     if (Object.keys(tablePlan.gather).length > 0 || Object.keys(after.gather).length > 0) {
       throw new JobFailure(`missing materials (a crafting table is needed too):\n${shown}`);
@@ -723,7 +835,7 @@ export async function craft(rt: AgentRuntime, ctx: JobContext, opts: CraftOption
     steps = [...tablePlan.steps, ...after.steps];
   }
   if (Object.keys(p.gather).length > 0) throw new JobFailure(`missing materials:\n${shown}`);
-  const manual = steps.find((s) => s.kind !== "craft");
+  const manual = steps.find((s) => s.kind === "other" || (s.kind === "smelt" && !STATIONS[s.recipe.type]));
   if (manual) {
     throw new JobFailure(`the plan needs a ${manual.kind} step for ${shortId(manual.output.id)}, which is not automated yet — do it by hand, then craft again:\n${shown}`);
   }
@@ -735,11 +847,17 @@ export async function craft(rt: AgentRuntime, ctx: JobContext, opts: CraftOption
   try {
     for (const [i, step] of steps.entries()) {
       ctx.progress(`step ${i + 1}/${steps.length}: ${shortId(step.output.id)} ×${step.output.count}`);
+      if (step.kind === "smelt") {
+        if (table) await rt.body.containerClose();
+        table = false;
+        await runSmeltStep(rt, ctx, step, reserved(steps.slice(i + 1)));
+        continue;
+      }
       if (step.needsTable && !table) {
         await openCraftingTable(rt, ctx);
         table = true;
       }
-      await runCraftStep(rt, ctx, step);
+      await runCraftStep(rt, ctx, await unlocked(rt, ctx, step));
     }
   } finally {
     if (table) await rt.body.containerClose().catch(() => undefined);
@@ -878,7 +996,7 @@ export async function buildStructure(rt: AgentRuntime, ctx: JobContext, plan: Pl
   const method = opts.method ?? "place";
   const deadline = Date.now() + (opts.maxSeconds ?? 900) * 1000;
   const c = compilePlan(plan);
-  const self = await vitals(rt, opts.minHealth ?? 6);
+  const self = await vitals(rt, ctx, opts.minHealth ?? 6);
   if (self.dimension !== plan.dim) throw new JobFailure(`the plan is in ${plan.dim}, you are in ${self.dimension}`);
 
   const probes = await probeAll(rt, c.cells);
@@ -934,7 +1052,7 @@ export async function buildStructure(rt: AgentRuntime, ctx: JobContext, plan: Pl
     for (const cell of queue) {
       step("placing");
       await guard.check();
-      await vitals(rt, opts.minHealth ?? 6);
+      await vitals(rt, ctx, opts.minHealth ?? 6);
       ctx.progress(`placing ${shortId(formatState(cell.want!))} @ ${fmtPos(cell)} (${placed}/${order.length})`);
       const outcome = await placeCell(rt, ctx, plan, c, cell, method);
       if (outcome === "") placed++;

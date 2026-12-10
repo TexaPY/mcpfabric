@@ -19,7 +19,12 @@ const HARD_NEEDS_PICK = /(stone|_ore)$/;
 
 export class FakeWorld implements Bridge {
   blocks = new Map<string, string>();
-  player = { x: 0.5, y: 64, z: 0.5, health: 20, dimension: "minecraft:overworld", selected: 0 };
+  player = { x: 0.5, y: 64, z: 0.5, health: 20, food: 20, dimension: "minecraft:overworld", selected: 0, sleeping: false };
+  dayTime = 1000;
+  /** Worn items by equipment slot name. */
+  worn: Record<string, { id: string; count: number } | undefined> = {};
+  /** The stack on the mouse cursor. */
+  private cursor: { id: string; count: number } | undefined;
   /** Inventory slot → stack (0-8 hotbar, 9-35 main). */
   slots = new Map<number, { id: string; count: number }>();
   containers = new Map<string, Map<number, { id: string; count: number }>>();
@@ -37,7 +42,9 @@ export class FakeWorld implements Bridge {
   /** Dropped items lying in the world. */
   drops: { uuid: string; id: string; count: number; x: number; y: number; z: number; fall: number }[] = [];
   /** Hostile mobs around the player. */
-  mobs: { uuid: string; type: string; x: number; y: number; z: number; health: number }[] = [];
+  mobs: { uuid: string; type: string; x: number; y: number; z: number; health: number; kind?: string; loot?: string; lit?: boolean }[] = [];
+  /** Mobs come this much closer with every look at the entities; like a lit creeper, they stand still from 3 blocks until the player is 7 away. */
+  mobStep = 0;
   private seq = 0;
   open: { type: string; pos?: P; grid?: { result: { id: string; count: number } | null } } | null = null;
 
@@ -113,7 +120,7 @@ export class FakeWorld implements Bridge {
       case "session.info":
         return { worldId: this.worldId, kind: "singleplayer", name: "test" };
       case "player.getState":
-        return { x: p.x, y: p.y, z: p.z, yaw: 0, pitch: 0, health: p.health, maxHealth: 20, food: 20, dimension: p.dimension, gameMode: "survival", onGround: true, inWater: false, selectedSlot: p.selected };
+        return { x: p.x, y: p.y, z: p.z, yaw: 0, pitch: 0, health: p.health, maxHealth: 20, food: p.food, sleeping: p.sleeping, dimension: p.dimension, gameMode: "survival", onGround: true, inWater: false, selectedSlot: p.selected };
       case "player.getInventory": {
         const items = [...this.slots].map(([slot, s]) => ({ slot, ...s }));
         return { selectedSlot: p.selected, hotbar: items.filter((i) => i.slot < 9), main: items.filter((i) => i.slot >= 9) };
@@ -193,6 +200,13 @@ export class FakeWorld implements Bridge {
         return "ok";
       case "perception.entities": {
         const kinds: string[] = a.kinds ?? [];
+        for (const m of this.mobs) {
+          const h = Math.hypot(p.x - m.x, p.z - m.z);
+          m.lit = h < 3 || (m.lit === true && h <= 7);
+          const step = m.lit ? 0 : this.mobStep;
+          m.x += ((p.x - m.x) / (h || 1)) * step;
+          m.z += ((p.z - m.z) / (h || 1)) * step;
+        }
         for (const d of this.drops) {
           if (d.fall > 0) {
             d.fall--;
@@ -201,7 +215,7 @@ export class FakeWorld implements Bridge {
         }
         const all = [
           ...this.drops.map((d) => ({ uuid: d.uuid, type: "minecraft:item", kind: "item", x: d.x, y: d.y, z: d.z, item: { id: d.id, count: d.count } })),
-          ...this.mobs.map((m) => ({ uuid: m.uuid, type: m.type, kind: "hostile", x: m.x, y: m.y, z: m.z, health: m.health })),
+          ...this.mobs.map((m) => ({ uuid: m.uuid, type: m.type, kind: m.kind ?? "hostile", x: m.x, y: m.y, z: m.z, health: m.health })),
         ]
           .map((e) => ({ ...e, distance: Math.hypot(e.x - p.x, e.y - p.y, e.z - p.z) }))
           .filter((e) => e.distance <= (a.radius ?? 16) && (kinds.length === 0 || kinds.includes(e.kind)))
@@ -212,11 +226,40 @@ export class FakeWorld implements Bridge {
         const mob = this.mobs.find((m) => m.uuid === a.uuid);
         if (mob) {
           mob.health -= 7;
-          if (mob.health <= 0) this.mobs.splice(this.mobs.indexOf(mob), 1);
+          if (mob.health <= 0) {
+            this.mobs.splice(this.mobs.indexOf(mob), 1);
+            if (mob.loot) this.drops.push({ uuid: `drop-${++this.seq}`, id: mob.loot, count: 1, x: mob.x, y: mob.y, z: mob.z, fall: 0 });
+          }
         }
         this.calls.push(`attack:${a.uuid}`);
         return "ok";
       }
+      case "control.startUsing": {
+        const held = this.slots.get(p.selected);
+        const points = { "minecraft:bread": 5, "minecraft:apple": 4, "minecraft:rotten_flesh": 4 }[held?.id ?? ""];
+        if (!held || !points) return { ok: false, result: "NOT_STARTED" };
+        this.calls.push(`eat:${held.id}`);
+        this.removeItem(held.id, 1);
+        p.food = Math.min(20, p.food + points);
+        return { ok: true };
+      }
+      case "control.setInput": {
+        // Walking backwards from the nearest mob.
+        const mob = [...this.mobs].sort((a1, b1) => Math.hypot(a1.x - p.x, a1.z - p.z) - Math.hypot(b1.x - p.x, b1.z - p.z))[0];
+        if (a.back && mob) {
+          const h = Math.hypot(p.x - mob.x, p.z - mob.z) || 1;
+          p.x += (p.x - mob.x) / h;
+          p.z += (p.z - mob.z) / h;
+        }
+        return "ok";
+      }
+      case "world.getTimeAndWeather":
+        return { dayTime: this.dayTime, thundering: false };
+      case "player.getEquipment":
+        return Object.fromEntries(["mainHand", "offHand", "helmet", "chest", "legs", "boots"].map((s) => [s, this.worn[s] ?? { empty: true }]));
+      case "control.look":
+      case "control.stop":
+      case "control.stopUsing":
       case "control.lookAt":
       case "interact.stopBreaking":
         return "ok";
@@ -241,6 +284,15 @@ export class FakeWorld implements Bridge {
         return { started: true };
       }
       case "interact.placeBlock": {
+        if (/_bed$/.test(this.blockAt(a as P) ?? "")) {
+          if (this.dayTime < 12542) return { result: "FAIL" };
+          p.sleeping = true;
+          setTimeout(() => {
+            p.sleeping = false;
+            this.dayTime = 0;
+          }, 400);
+          return { result: "SUCCESS" };
+        }
         const held = this.slots.get(p.selected);
         if (!held) return { result: "PASS" };
         const target = { x: a.x, y: a.y + 1, z: a.z };
@@ -271,7 +323,18 @@ export class FakeWorld implements Bridge {
       case "container.open": {
         const id = this.blockAt(a as P);
         if (id === "minecraft:crafting_table") this.open = { type: "minecraft:crafting", pos: a as P, grid: { result: null } };
-        else if (id && /chest|barrel/.test(id)) this.open = { type: "minecraft:generic_9x3", pos: a as P };
+        else if (id && /furnace|smoker/.test(id)) {
+          this.open = { type: id, pos: a as P };
+          // Whatever was loaded is done by the time the menu is opened again.
+          const items = this.containers.get(key(a as P));
+          const input = items?.get(0);
+          const recipe = this.recipes.find((rc) => input && rc.type !== "crafting" && rc.ingredients[0]!.includes(input.id));
+          if (items?.get(1) && input && recipe) {
+            items.set(2, { id: recipe.result.id, count: input.count });
+            items.delete(0);
+            items.delete(1);
+          }
+        } else if (id && /chest|barrel/.test(id)) this.open = { type: "minecraft:generic_9x3", pos: a as P };
         return { result: "SUCCESS" };
       }
       case "container.state": {
@@ -284,7 +347,7 @@ export class FakeWorld implements Bridge {
           return { open: true, containerId: 1, type: this.open.type, size: 10, slots: r ? [{ slot: 0, ...r }] : [] };
         }
         const items = this.containers.get(key(this.open.pos!)) ?? new Map();
-        return { open: true, containerId: 1, type: this.open.type, size: 27, slots: [...items].map(([slot, s]) => ({ slot, ...s })) };
+        return { open: true, containerId: 1, type: this.open.type, size: /furnace|smoker/.test(this.open.type) ? 3 : 27, slots: [...items].map(([slot, s]) => ({ slot, ...s })) };
       }
       case "container.close":
         this.open = null;
@@ -330,6 +393,24 @@ export class FakeWorld implements Bridge {
         return { placed: true };
       }
       case "container.click": {
+        const furnace = this.open && /furnace|smoker/.test(this.open.type);
+        if (furnace && a.mode === "quick_move") {
+          const items = this.containers.get(key(this.open!.pos!));
+          const s = items?.get(a.slot);
+          if (s) this.addItem(s.id, s.count);
+          items?.delete(a.slot);
+          return "ok";
+        }
+        if (a.mode === "pickup" && (furnace || !this.open)) {
+          this.clickStack(a.slot, a.button ?? 0, furnace ? this.furnaceSlot(a.slot) : this.menuSlot(a.slot));
+          return "ok";
+        }
+        if (a.mode === "swap") {
+          const s = this.menuSlot(a.slot);
+          this.worn.offHand = s.get();
+          s.set(undefined);
+          return "ok";
+        }
         if (a.slot === 0 && a.mode === "quick_move") {
           const grid = this.open?.type === "minecraft:crafting" ? this.open.grid : this.inventoryGrid;
           if (grid?.result) {
@@ -341,6 +422,40 @@ export class FakeWorld implements Bridge {
       }
       default:
         throw new BridgeError({ code: "unknown_method", message: `fake: ${method}` });
+    }
+  }
+
+  private playerSlot(slot: number) {
+    return { get: () => this.slots.get(slot), set: (v?: { id: string; count: number }) => void (v ? this.slots.set(slot, v) : this.slots.delete(slot)) };
+  }
+
+  /** A slot of the inventory menu: 5-8 armor, 9-35 main, 36-44 hotbar. */
+  private menuSlot(slot: number) {
+    const name = ["helmet", "chest", "legs", "boots"][slot - 5];
+    if (name) return { get: () => this.worn[name], set: (v?: { id: string; count: number }) => void (this.worn[name] = v) };
+    return this.playerSlot(slot >= 36 ? slot - 36 : slot);
+  }
+
+  /** A slot of an open furnace: 0-2 its own, 3-29 main, 30-38 hotbar. */
+  private furnaceSlot(slot: number) {
+    if (slot >= 3) return this.playerSlot(slot >= 30 ? slot - 30 : slot + 6);
+    const at = key(this.open!.pos!);
+    const items = this.containers.get(at) ?? new Map<number, { id: string; count: number }>();
+    this.containers.set(at, items);
+    return { get: () => items.get(slot), set: (v?: { id: string; count: number }) => void (v ? items.set(slot, v) : items.delete(slot)) };
+  }
+
+  /** Left click: pick up, put down or swap; right click: put one down. */
+  private clickStack(_slot: number, button: number, s: { get: () => { id: string; count: number } | undefined; set: (v?: { id: string; count: number }) => void }): void {
+    const there = s.get();
+    const held = this.cursor;
+    if (held && (!there || there.id === held.id)) {
+      const n = button === 1 ? 1 : held.count;
+      s.set({ id: held.id, count: (there?.count ?? 0) + n });
+      this.cursor = held.count > n ? { id: held.id, count: held.count - n } : undefined;
+    } else {
+      s.set(held);
+      this.cursor = there;
     }
   }
 
@@ -359,6 +474,7 @@ export function vanillaRecipes(): Recipe[] {
     { ref: "d:6", known: true, type: "crafting", result: { id: "minecraft:stone_pickaxe", count: 1 }, ingredients: [["minecraft:cobblestone"], ["minecraft:cobblestone"], ["minecraft:cobblestone"], ["minecraft:stick"], ["minecraft:stick"]], width: 3, height: 3 },
     { ref: "d:7", known: false, type: "crafting", result: { id: "minecraft:iron_pickaxe", count: 1 }, ingredients: [["minecraft:iron_ingot"], ["minecraft:iron_ingot"], ["minecraft:iron_ingot"], ["minecraft:stick"], ["minecraft:stick"]], width: 3, height: 3 },
     { ref: "d:8", known: true, type: "smelting", result: { id: "minecraft:iron_ingot", count: 1 }, ingredients: [["minecraft:raw_iron"]] },
+    { ref: "d:13", known: false, type: "smoking", result: { id: "minecraft:cooked_beef", count: 1 }, ingredients: [["minecraft:beef"]] },
     { ref: "d:9", known: true, type: "crafting", result: { id: "minecraft:iron_ingot", count: 9 }, ingredients: [["minecraft:iron_block"]], width: 1, height: 1 },
     { ref: "d:10", known: true, type: "crafting", result: { id: "minecraft:iron_block", count: 1 }, ingredients: Array.from({ length: 9 }, () => ["minecraft:iron_ingot"]), width: 3, height: 3 },
     { ref: "d:11", known: true, type: "crafting", result: { id: "minecraft:iron_ingot", count: 1 }, ingredients: Array.from({ length: 9 }, () => ["minecraft:iron_nugget"]), width: 3, height: 3 },

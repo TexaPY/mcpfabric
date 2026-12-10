@@ -7,6 +7,12 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- New jobs: `fight_mobs` (fight or hunt), `follow_entity`, `sleep_in_bed`, `eat_food`, `equip_armor`, and
+  `do_steps`, which runs several jobs in a row.
+- `craft_item` also smelts and cooks, and plans through recipes that its own first steps unlock.
+- Jobs eat when hungry, rest when hurt, fight back with the best hotbar weapon at full strength and
+  keep creepers at a distance. Neutral mobs are no longer hit first.
+- `get_self` reports `sleeping`. Fabric and NeoForge.
 - `get_self` now also reports `botTick`: the bot controller's own tick count, the same
   clock `sequence_status` receipts are stamped with. Unlike `tick` (the player's tick
   count) it stays monotonic across a respawn or dimension change. Fabric and NeoForge.

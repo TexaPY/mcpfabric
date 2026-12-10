@@ -29,10 +29,12 @@ import { formatGoalTree, GOAL_STATUSES, isOpen } from "./goals.js";
 import { formatJob, JobFailure, type JobContext } from "./jobs.js";
 import { formatMemory, MEMORY_KINDS, MEMORY_STATUSES, SentLedger, type Memory, type MemoryKind } from "./memory.js";
 import { formatObserveReport } from "./observe.js";
+import { equipBest, fight, follow, sleepTillMorning } from "./chores.js";
 import { parseSchematic, planToSchematic, readSchematicFile, schematicsDir, schematicToPlan, shownPath, writeSchematic, writeSchematicFile } from "./schematic.js";
 import { collectRecipes, formatPlan, plan } from "./planner.js";
 import type { AgentRuntime } from "./runtime.js";
 import { buildStructure, collect, containerItems, craft, explore, openContainerAt, recordContainer, travel, verifyPlan } from "./skills.js";
+import { eatUntilFull } from "./survival.js";
 import { chunkOf, renderMap, type MapMarker } from "./worldmap.js";
 import { briefSkills } from "../script/skills.js";
 
@@ -51,6 +53,16 @@ export interface AgentToolDef {
   annotations: ToolAnnotations;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   run: (rt: AgentRuntime, session: AgentSession, args: any) => Promise<string>;
+  /** Job tools: what the job does, so do_steps can run it as one of several. */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  job?: (rt: AgentRuntime, args: any) => Promise<JobSpec>;
+}
+
+export interface JobSpec {
+  kind: string;
+  /** One-line description of what was asked. */
+  summary: string;
+  run: (ctx: JobContext) => Promise<string>;
 }
 
 const coords = {
@@ -106,6 +118,18 @@ async function startJob(
   const done = wait ? await rt.jobs.wait(job.id, wait * 1000, session.id) : job;
   const text = formatJob(done ?? job);
   return (done ?? job).state === "running" ? `${text}\n(poll job_status to follow it; job_cancel stops it)` : text;
+}
+
+/** A tool that runs its job in the background; `waitSeconds` is added to the inputs. */
+function jobTool(def: Omit<AgentToolDef, "run" | "job"> & Required<Pick<AgentToolDef, "job">>): AgentToolDef {
+  return {
+    ...def,
+    inputSchema: { ...def.inputSchema, waitSeconds },
+    run: async (rt, session, args) => {
+      const spec = await def.job(rt, args);
+      return startJob(rt, session, spec.kind, spec.summary, args.waitSeconds, spec.run);
+    },
+  };
 }
 
 export function markersFor(memories: Memory[]): MapMarker[] {
@@ -733,7 +757,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     annotations: READ,
     run: async (rt, _s, args) => (await verifyPlan(rt, await loadPlan(rt, args.name))).text,
   },
-  {
+  jobTool({
     name: "build_structure",
     title: "Build a plan (job)",
     description:
@@ -742,19 +766,20 @@ export const AGENT_TOOLS: AgentToolDef[] = [
       name: z.string().min(1).max(60),
       method: z.enum(["place", "set"]).optional().default("place"),
       maxSeconds: z.number().int().min(10).max(1800).optional().default(900),
-      waitSeconds,
     },
     annotations: WRITE,
-    run: async (rt, session, args) => {
+    job: async (rt, args) => {
       const plan = await loadPlan(rt, args.name);
-      return startJob(rt, session, "build", `${plan.name} (${args.method})`, args.waitSeconds, (ctx) =>
-        buildStructure(rt, ctx, plan, { method: args.method, maxSeconds: args.maxSeconds }),
-      );
+      return {
+        kind: "build",
+        summary: `${plan.name} (${args.method})`,
+        run: (ctx) => buildStructure(rt, ctx, plan, { method: args.method, maxSeconds: args.maxSeconds }),
+      };
     },
-  },
+  }),
 
   // ===== jobs ================================================================================
-  {
+  jobTool({
     name: "travel_to",
     title: "Travel to a position (job)",
     description:
@@ -769,10 +794,9 @@ export const AGENT_TOOLS: AgentToolDef[] = [
       allowDig: z.boolean().optional().default(true).describe("Dig through blocks when going around is longer."),
       allowPillar: z.boolean().optional().default(true).describe("Pillar up on throwaway blocks from the hotbar."),
       allowSwim: z.boolean().optional().default(true).describe("Swim across water."),
-      waitSeconds,
     },
     annotations: WRITE,
-    run: async (rt, session, args) => {
+    job: async (rt, args) => {
       const world = await rt.world();
       let target: { x: number; y: number; z: number; dim?: string };
       let label: string;
@@ -793,31 +817,32 @@ export const AGENT_TOOLS: AgentToolDef[] = [
       } else {
         throw new Error("give x and z (and optionally y), or place");
       }
-      return startJob(rt, session, "travel", `to ${label}`, args.waitSeconds, (ctx) =>
-        travel(rt, ctx, target, {
-          reach: args.reach,
-          ...(args.sprint ? { sprint: true } : {}),
-          allowDig: args.allowDig,
-          allowPillar: args.allowPillar,
-          allowSwim: args.allowSwim,
-        }),
-      );
+      return {
+        kind: "travel",
+        summary: `to ${label}`,
+        run: (ctx) =>
+          travel(rt, ctx, target, {
+            reach: args.reach,
+            ...(args.sprint ? { sprint: true } : {}),
+            allowDig: args.allowDig,
+            allowPillar: args.allowPillar,
+            allowSwim: args.allowSwim,
+          }),
+      };
     },
-  },
-  {
+  }),
+  jobTool({
     name: "explore",
     title: "Explore (job)",
     description:
       "Background job: repeatedly walk to the best frontier of the map, observing as it goes (moving like travel_to, digging and pillaring where needed), and report new chunks, places and ores. Unreachable frontiers are remembered and skipped.",
     inputSchema: {
       legs: z.number().int().min(1).max(20).optional().default(4).describe("How many frontier targets to visit."),
-      waitSeconds,
     },
     annotations: WRITE,
-    run: async (rt, session, args) =>
-      startJob(rt, session, "explore", `${args.legs} legs`, args.waitSeconds, (ctx) => explore(rt, ctx, { legs: args.legs })),
-  },
-  {
+    job: async (rt, args) => ({ kind: "explore", summary: `${args.legs} legs`, run: (ctx) => explore(rt, ctx, { legs: args.legs }) }),
+  }),
+  jobTool({
     name: "collect_blocks",
     title: "Collect blocks (job)",
     description:
@@ -828,30 +853,127 @@ export const AGENT_TOOLS: AgentToolDef[] = [
       radius: z.number().int().min(8).max(128).optional().default(48).describe("Search radius in blocks."),
       maxSeconds: z.number().int().min(10).max(1800).optional().default(300),
       dig: z.boolean().optional().default(true).describe("Tunnel to buried blocks and dig on the way."),
-      waitSeconds,
     },
     annotations: WRITE,
-    run: async (rt, session, args) =>
-      startJob(rt, session, "collect", `${args.count}× ${(args.blocks as string[]).map((b) => shortId(fullId(b))).join("/")}`, args.waitSeconds, (ctx) =>
-        collect(rt, ctx, { blocks: args.blocks, count: args.count, radius: args.radius, maxSeconds: args.maxSeconds, dig: args.dig }),
-      ),
-  },
-  {
+    job: async (rt, args) => ({
+      kind: "collect",
+      summary: `${args.count}× ${(args.blocks as string[]).map((b) => shortId(fullId(b))).join("/")}`,
+      run: (ctx) => collect(rt, ctx, { blocks: args.blocks, count: args.count, radius: args.radius, maxSeconds: args.maxSeconds, dig: args.dig }),
+    }),
+  }),
+  jobTool({
     name: "craft_item",
-    title: "Craft an item (job)",
+    title: "Make an item (job)",
     description:
-      "Background job: plan and craft an item including intermediates (planks → sticks → tool) with the recipe book, using the 2×2 grid or a crafting table (walks to a nearby one, or places one from the inventory). Fails with the plan if materials are missing or a smelting step is needed.",
+      "Background job: plan and make an item including intermediates (planks → sticks → tool, raw iron → ingot → pickaxe): crafts with the recipe book in the 2×2 grid or at a crafting table, and smelts or cooks in a furnace, smoker or blast furnace (walks to a nearby free one, or places one from the inventory; burns coal or charcoal first, then spare wood). Fails with the plan if materials are missing.",
     inputSchema: {
       item: z.string(),
       count: z.number().int().min(1).max(640).optional().default(1),
-      waitSeconds,
     },
     annotations: WRITE,
-    run: async (rt, session, args) =>
-      startJob(rt, session, "craft", `${args.count}× ${shortId(fullId(args.item))}`, args.waitSeconds, (ctx) =>
-        craft(rt, ctx, { item: args.item, count: args.count }),
-      ),
-  },
+    job: async (rt, args) => ({
+      kind: "craft",
+      summary: `${args.count}× ${shortId(fullId(args.item))}`,
+      run: (ctx) => craft(rt, ctx, { item: args.item, count: args.count }),
+    }),
+  }),
+  jobTool({
+    name: "fight_mobs",
+    title: "Fight or hunt mobs (job)",
+    description:
+      "Background job: puts on the best armor, picks the best hotbar weapon, chases the nearest targets, hits them at full strength and picks up the drops, eating when hungry. Without targets it fights what is hostile; name animals to hunt them for food, leather or wool. Creepers are hit and backed away from. Stops when health gets low. Never attacks players.",
+    inputSchema: {
+      targets: z.array(z.string()).max(12).optional().describe('Entity types, e.g. ["cow","pig"] or ["zombie"]. Default: hostile mobs.'),
+      count: z.number().int().min(1).max(64).optional().describe("Stop after this many kills (default: when none are left)."),
+      radius: z.number().int().min(4).max(48).optional().default(16).describe("Search radius in blocks."),
+      maxSeconds: z.number().int().min(10).max(900).optional().default(120),
+    },
+    annotations: WRITE,
+    job: async (rt, args) => ({
+      kind: "fight",
+      summary: `${args.count ? `${args.count}× ` : ""}${args.targets?.length ? (args.targets as string[]).map((t) => shortId(fullId(t))).join("/") : "hostile mobs"}`,
+      run: (ctx) => fight(rt, ctx, { targets: args.targets, count: args.count, radius: args.radius, maxSeconds: args.maxSeconds }),
+    }),
+  }),
+  jobTool({
+    name: "follow_entity",
+    title: "Follow a player or mob (job)",
+    description:
+      "Background job: stay near the nearest player (or the nearest mob of a type) while it moves, for a set time, defending itself and eating on the way. Does not dig or pillar. Cancel it with job_cancel to do something else.",
+    inputSchema: {
+      target: z.string().optional().default("player").describe("Entity type to follow."),
+      distance: z.number().min(1.5).max(16).optional().default(3).describe("How close to stay, in blocks."),
+      seconds: z.number().int().min(5).max(1800).optional().default(300),
+    },
+    annotations: WRITE,
+    job: async (rt, args) => ({
+      kind: "follow",
+      summary: `${shortId(fullId(args.target))} for ${args.seconds} s`,
+      run: (ctx) => follow(rt, ctx, { target: args.target, keep: args.distance, seconds: args.seconds }),
+    }),
+  }),
+  jobTool({
+    name: "sleep_in_bed",
+    title: "Sleep until morning (job)",
+    description:
+      "Background job: walk to a bed within 48 blocks, or place one from the inventory and take it along again, clear monsters around it and sleep until morning. Sets the spawn point there. Overworld only, at night or in a thunderstorm.",
+    inputSchema: {},
+    annotations: WRITE,
+    job: async (rt) => ({ kind: "sleep", summary: "until morning", run: (ctx) => sleepTillMorning(rt, ctx) }),
+  }),
+  jobTool({
+    name: "eat_food",
+    title: "Eat (job)",
+    description: "Background job: eat from the inventory until full, best fitting food first; skips what poisons, and keeps golden apples for low health. Other jobs already do this when hungry.",
+    inputSchema: {},
+    annotations: WRITE,
+    job: async (rt) => ({ kind: "eat", summary: "until full", run: (ctx) => eatUntilFull(rt, ctx) }),
+  }),
+  jobTool({
+    name: "equip_armor",
+    title: "Put on the best armor (job)",
+    description: "Background job: wear the best armor of the inventory piece by piece, and take a shield into an empty off hand. Leaves elytra and other special items on.",
+    inputSchema: {},
+    annotations: WRITE,
+    job: async (rt) => ({
+      kind: "equip",
+      summary: "best armor",
+      run: async (ctx) => {
+        const changed = await equipBest(rt, ctx);
+        return changed.length > 0 ? `put on ${changed.join(", ")}` : "nothing better to put on";
+      },
+    }),
+  }),
+  jobTool({
+    name: "do_steps",
+    title: "Several jobs in a row (job)",
+    description:
+      'Background job: run other jobs one after another without a round-trip in between, e.g. collect logs, craft a pickaxe, collect stone, travel home. Each step names a job tool and its arguments (waitSeconds is ignored). Stops at the first step that fails and says what is left, unless the step has "optional": true.',
+    inputSchema: {
+      steps: z
+        .array(
+          z.object({
+            tool: z.string().describe("travel_to, explore, collect_blocks, craft_item, build_structure, fight_mobs, follow_entity, sleep_in_bed, eat_food or equip_armor."),
+            args: z.record(z.string(), z.unknown()).optional().describe("The arguments of that tool."),
+            optional: z.boolean().optional().describe("Go on when this step fails."),
+          }),
+        )
+        .min(1)
+        .max(20),
+    },
+    annotations: WRITE,
+    job: async (rt, args) => {
+      // Check every step first: a typo in the last one should not show after ten minutes of work.
+      const steps = (args.steps as { tool: string; args?: Record<string, unknown>; optional?: boolean }[]).map((step, i) => {
+        const def = AGENT_TOOLS.find((t) => t.name === step.tool && t.job && t.name !== "do_steps");
+        if (!def) throw new Error(`step ${i + 1}: ${step.tool} is not a job tool (${jobToolNames().join(", ")})`);
+        const parsed = z.object(def.inputSchema).safeParse(step.args ?? {});
+        if (!parsed.success) throw new Error(`step ${i + 1} (${step.tool}): ${parsed.error.issues.map((e) => `${e.path.join(".")}: ${e.message}`).join("; ")}`);
+        return { tool: step.tool, optional: step.optional ?? false, spec: () => def.job!(rt, parsed.data) };
+      });
+      return { kind: "steps", summary: steps.map((s) => s.tool).join(" → "), run: (ctx) => runSteps(ctx, steps) };
+    },
+  }),
   {
     name: "job_status",
     title: "Job status",
@@ -941,6 +1063,30 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     },
   },
 ];
+
+const jobToolNames = () => AGENT_TOOLS.filter((t) => t.job && t.name !== "do_steps").map((t) => t.name);
+
+async function runSteps(ctx: JobContext, steps: { tool: string; optional: boolean; spec: () => Promise<JobSpec> }[]): Promise<string> {
+  const results: string[] = [];
+  for (const [i, step] of steps.entries()) {
+    ctx.checkpoint();
+    const label = `${i + 1}/${steps.length} ${step.tool}`;
+    const inner: JobContext = { ...ctx, progress: (m) => ctx.progress(`${label}: ${m}`), log: (m) => ctx.log(`${i + 1}: ${m}`) };
+    inner.progress("starting");
+    try {
+      const spec = await step.spec();
+      results.push(`${label} ✓ ${await spec.run(inner)}`);
+    } catch (err) {
+      ctx.checkpoint(); // cancelled, not failed
+      const reason = err instanceof Error ? err.message : String(err);
+      results.push(`${label} ✗ ${reason}`);
+      if (step.optional) continue;
+      const left = steps.slice(i + 1).map((s) => s.tool);
+      throw new JobFailure([...results, left.length > 0 ? `not done: ${left.join(", ")}` : ""].filter(Boolean).join("\n"));
+    }
+  }
+  return results.join("\n");
+}
 
 function compass(dx: number, dz: number): string {
   const deg = (Math.atan2(dx, -dz) * 180) / Math.PI;

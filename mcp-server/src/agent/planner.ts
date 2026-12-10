@@ -51,6 +51,9 @@ export function stepKind(recipe: Recipe): StepKind {
   return "other";
 }
 
+/** Smokers, blast furnaces and campfires make the same things as a plain furnace, which is easier to come by. */
+const isSpecialFurnace = (r: Recipe) => stepKind(r) === "smelt" && r.type !== "smelting";
+
 export function needsTable(recipe: Recipe): boolean {
   if (recipe.type !== "crafting") return false;
   if (recipe.width !== undefined && recipe.height !== undefined) return recipe.width > 2 || recipe.height > 2;
@@ -87,7 +90,8 @@ export function plan(
   const usable = (id: string, record = false): Recipe[] => {
     const all = recipesFor(id).filter((r) => r.result.id === id && r.result.count > 0 && r.ingredients.length > 0);
     const byKind = all.filter((r) => stepKind(r) !== "other" || all.every((o) => stepKind(o) === "other"));
-    const known = byKind.filter((r) => r.known);
+    // The recipe book only matters for crafting: a furnace takes any input.
+    const known = byKind.filter((r) => r.known || stepKind(r) === "smelt").sort((a, b) => Number(isSpecialFurnace(a)) - Number(isSpecialFurnace(b)));
     if (known.length === 0 && byKind.length > 0 && record) locked.add(id);
     return opts.knownOnly || known.length > 0 ? known : byKind;
   };

@@ -29,6 +29,8 @@ export interface SelfState extends Pos {
   onGround: boolean;
   inWater: boolean;
   selectedSlot: number;
+  /** In a bed; missing with an older mod. */
+  sleeping?: boolean;
 }
 
 export interface InvItem {
@@ -221,6 +223,39 @@ export class Body {
     return this.bridge.call("control.lookAt", { ...p });
   }
 
+  /** Turn the head; what is left out stays. */
+  look(angles: { yaw?: number; pitch?: number }): Promise<unknown> {
+    return this.bridge.call("control.look", { ...angles });
+  }
+
+  /** Hold or release movement keys; what is left out stays. Release them with {@link stopMoving}. */
+  setInput(keys: { forward?: boolean; back?: boolean; left?: boolean; right?: boolean; jump?: boolean; sneak?: boolean; sprint?: boolean }): Promise<unknown> {
+    return this.bridge.call("control.setInput", { ...keys });
+  }
+
+  stopMoving(): Promise<unknown> {
+    return this.bridge.call("control.stop");
+  }
+
+  /** Hold the use key with the held item (eat, drink, draw a bow); ok is false when nothing started. */
+  startUsing(): Promise<{ ok?: boolean }> {
+    return this.bridge.call("control.startUsing");
+  }
+
+  stopUsing(): Promise<unknown> {
+    return this.bridge.call("control.stopUsing");
+  }
+
+  /** Time and weather; only a world this game hosts can tell. */
+  time(): Promise<{ dayTime: number; thundering: boolean }> {
+    return this.bridge.call("world.getTimeAndWeather");
+  }
+
+  /** Worn and held items by slot name (helmet, chest, legs, boots, mainHand, offHand). */
+  equipment(): Promise<Record<string, { id?: string; empty?: boolean } | undefined>> {
+    return this.bridge.call("player.getEquipment");
+  }
+
   breakBlock(p: Pos): Promise<unknown> {
     return this.bridge.call("interact.breakBlock", { ...p, mode: "survival" });
   }
@@ -260,7 +295,7 @@ export class Body {
     return this.bridge.call("container.state");
   }
 
-  containerClick(slot: number, mode: "pickup" | "quick_move" | "throw", button = 0): Promise<unknown> {
+  containerClick(slot: number, mode: "pickup" | "quick_move" | "throw" | "swap", button = 0): Promise<unknown> {
     return this.bridge.call("container.click", { slot, mode, button });
   }
 

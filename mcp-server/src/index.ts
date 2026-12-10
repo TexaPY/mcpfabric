@@ -273,7 +273,8 @@ const AGENT_INSTRUCTIONS =
   " Agent runtime: memory, goals and the world map persist per world across sessions. Start with " +
   "agent_brief; keep a goal tree (goal_add/goal_update); observe after moving; remember what matters " +
   "and recall before searching the world again; use plan_craft before gathering. Multi-step actions " +
-  "(travel_to, explore, collect_blocks, craft_item) run as background jobs — follow them with job_status " +
+  "(travel_to, explore, collect_blocks, craft_item, fight_mobs, sleep_in_bed, ...) run as background jobs that eat " +
+  "and defend themselves — chain them with do_steps, follow them with job_status " +
   "and do not drive movement manually while one runs.";
 
 /** Compact mode replaces the base, agent and script paragraphs with this one (the untrusted-data rule stays). */
