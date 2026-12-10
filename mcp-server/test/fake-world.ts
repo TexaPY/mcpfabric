@@ -25,13 +25,17 @@ export class FakeWorld implements Bridge {
   containers = new Map<string, Map<number, { id: string; count: number }>>();
   recipes: Recipe[] = [];
   unreachable = new Set<string>();
+  /** Reachable only by digging. */
+  walled = new Set<string>();
+  /** How many blocks a fresh drop falls, one per look at the entities; no path leads to it meanwhile. */
+  dropFall = 0;
   calls: string[] = [];
   /** Params of every nav.pathTo call. */
   paths: Record<string, unknown>[] = [];
   worldId = "sp:test";
   navState = "idle";
   /** Dropped items lying in the world. */
-  drops: { uuid: string; id: string; count: number; x: number; y: number; z: number }[] = [];
+  drops: { uuid: string; id: string; count: number; x: number; y: number; z: number; fall: number }[] = [];
   /** Hostile mobs around the player. */
   mobs: { uuid: string; type: string; x: number; y: number; z: number; health: number }[] = [];
   private seq = 0;
@@ -165,7 +169,8 @@ export class FakeWorld implements Bridge {
       case "nav.pathTo": {
         this.paths.push({ ...a });
         const target = { x: a.x, y: a.y, z: a.z };
-        if (this.unreachable.has(key(target))) throw new BridgeError({ code: "not_found", message: "No path found" });
+        const midAir = this.drops.some((d) => d.fall > 0 && key(d) === key(target));
+        if (midAir || this.unreachable.has(key(target)) || (a.allowDig === false && this.walled.has(key(target)))) throw new BridgeError({ code: "not_found", message: "No path found" });
         // Arrive on the target when asked to get closer than a block, else next to it.
         const onTop = (a.reachRadius ?? 1) < 1;
         p.x = Math.floor(a.x) + (onTop ? 0.5 : 1.5);
@@ -188,6 +193,12 @@ export class FakeWorld implements Bridge {
         return "ok";
       case "perception.entities": {
         const kinds: string[] = a.kinds ?? [];
+        for (const d of this.drops) {
+          if (d.fall > 0) {
+            d.fall--;
+            d.y--;
+          }
+        }
         const all = [
           ...this.drops.map((d) => ({ uuid: d.uuid, type: "minecraft:item", kind: "item", x: d.x, y: d.y, z: d.z, item: { id: d.id, count: d.count } })),
           ...this.mobs.map((m) => ({ uuid: m.uuid, type: m.type, kind: "hostile", x: m.x, y: m.y, z: m.z, health: m.health })),
@@ -225,7 +236,7 @@ export class FakeWorld implements Bridge {
         const id = this.blockAt(a as P);
         if (id) {
           this.blocks.delete(key(a as P));
-          this.drops.push({ uuid: `drop-${++this.seq}`, id: DROPS[id] ?? id, count: 1, x: Math.floor(a.x) + 0.5, y: Math.floor(a.y), z: Math.floor(a.z) + 0.5 });
+          this.drops.push({ uuid: `drop-${++this.seq}`, id: DROPS[id] ?? id, count: 1, x: Math.floor(a.x) + 0.5, y: Math.floor(a.y) + this.dropFall, z: Math.floor(a.z) + 0.5, fall: this.dropFall });
         }
         return { started: true };
       }

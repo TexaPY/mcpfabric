@@ -440,53 +440,83 @@ export async function collect(rt: AgentRuntime, ctx: JobContext, opts: CollectOp
     broken++;
     mined.push(block);
     ctx.log(`broke ${shortId(probe.id)} @ ${fmtPos(block)}`);
-    if (!(await pickUpDrops(rt, ctx, [block], carried))) ctx.log(`the drop at ${fmtPos(block)} is still on the ground`);
+    if (!(await pickUpDrops(rt, ctx, [block], carried, { dig }))) ctx.log(`the drop at ${fmtPos(block)} is still on the ground`);
   }
   // Anything that bounced away or fell while other blocks were mined.
-  await pickUpDrops(rt, ctx, mined, totalItems(await rt.body.itemCounts()), 8);
+  await pickUpDrops(rt, ctx, mined, totalItems(await rt.body.itemCounts()), { maxWalks: 8, dig });
   return done("done");
 }
 
 /**
  * Walk onto dropped items lying near `spots` until the inventory grows. Items are located through
  * the client's entity list: a drop is never exactly where its block was (it falls, bounces), and
- * the pickup range around the player is barely more than a block.
+ * the pickup range around the player is barely more than a block. With `dig`, a drop that cannot
+ * be walked to (the player stands in a hollow, say) is dug to.
  */
-export async function pickUpDrops(rt: AgentRuntime, ctx: JobContext, spots: Pos[], carried: number, maxWalks = 3): Promise<boolean> {
+export async function pickUpDrops(
+  rt: AgentRuntime,
+  ctx: JobContext,
+  spots: Pos[],
+  carried: number,
+  { maxWalks = 3, dig = false }: { maxWalks?: number; dig?: boolean } = {},
+): Promise<boolean> {
   let got = false;
+  const unreachable = new Set<string>();
+  const nearSpots = (e: NearbyEntity) => spots.some((s) => horizontalDistance(e, centerOf(s)) <= 4 && Math.abs(e.y - s.y) <= 4);
   for (let walk = 0; walk < maxWalks; walk++) {
     ctx.checkpoint();
-    let drops: NearbyEntity[] = [];
+    let drop: NearbyEntity | undefined;
     // A fresh drop appears a tick or two after the block breaks.
-    for (let look = 0; look < 3 && drops.length === 0; look++) {
+    for (let look = 0; look < 3 && !drop; look++) {
       try {
-        drops = (await rt.body.entities(16, ["item"])).filter((e) => spots.some((s) => horizontalDistance(e, centerOf(s)) <= 4 && Math.abs(e.y - s.y) <= 4));
-      } catch {
+        drop = (await rt.body.entities(16, ["item"])).find((e) => nearSpots(e) && !unreachable.has(e.uuid));
+        if (drop) drop = await settled(rt, ctx, drop);
+      } catch (err) {
+        if (ctx.signal.aborted) throw err;
         return got; // perception unavailable (older mod)
       }
-      if (drops.length === 0) await ctx.sleep(250);
+      if (!drop) await ctx.sleep(250);
     }
-    const drop = drops[0];
-    if (!drop) return got;
-    try {
-      await rt.body.pathTo({ x: Math.floor(drop.x), y: Math.floor(drop.y + 0.2), z: Math.floor(drop.z) }, {
-        reachRadius: 0.5,
-        timeoutSeconds: 10,
-        // A drop is a few blocks away: not worth a tunnel or a pillar.
-        allowDig: false,
-        allowPillar: false,
-      });
-      await waitNavigation(rt, ctx, 12_000);
-    } catch (err) {
-      if (!isNotFound(err)) throw err;
-    }
+    // Gone, or it fell right onto the player.
+    if (!drop) return got || totalItems(await rt.body.itemCounts()) > carried;
+    const target = { x: Math.floor(drop.x), y: Math.floor(drop.y + 0.2), z: Math.floor(drop.z) };
+    // A drop is a few blocks away: walk if there is any way, and never pillar.
+    let walked = await walkToDrop(rt, ctx, target, false);
+    if (!walked && dig) walked = await walkToDrop(rt, ctx, target, true);
+    if (!walked) unreachable.add(drop.uuid);
     // Fresh drops cannot be picked up for 10 ticks; wait until the inventory actually grows.
-    if (await waitFor(ctx, async () => totalItems(await rt.body.itemCounts()) > carried, 1500, 250)) {
+    if (await waitFor(ctx, async () => totalItems(await rt.body.itemCounts()) > carried, walked ? 1500 : 500, 250)) {
       got = true;
       carried = totalItems(await rt.body.itemCounts());
     }
   }
   return got;
+}
+
+/** The drop once it lies still: there is no path to an item in mid-air. Undefined when it is gone. */
+async function settled(rt: AgentRuntime, ctx: JobContext, drop: NearbyEntity): Promise<NearbyEntity | undefined> {
+  let last = drop;
+  // Bounded: an item in flowing water never lies still.
+  for (let look = 0; look < 12; look++) {
+    await ctx.sleep(150);
+    const now = (await rt.body.entities(16, ["item"])).find((e) => e.uuid === drop.uuid);
+    if (!now) return undefined;
+    if (distance(now, last) < 0.05) return now;
+    last = now;
+  }
+  return last;
+}
+
+/** False when there is no path to the drop. */
+async function walkToDrop(rt: AgentRuntime, ctx: JobContext, target: Pos, allowDig: boolean): Promise<boolean> {
+  try {
+    await rt.body.pathTo(target, { reachRadius: 0.5, timeoutSeconds: allowDig ? 20 : 10, allowDig, allowPillar: false });
+    await waitNavigation(rt, ctx, allowDig ? 22_000 : 12_000);
+    return true;
+  } catch (err) {
+    if (!isNotFound(err)) throw err;
+    return false;
+  }
 }
 
 function totalItems(counts: Record<string, number>): number {

@@ -16,6 +16,8 @@ All notable changes to this project are documented here. The format is based on
   `{selectedSlot}` object instead of a bare "ok". Fabric and NeoForge.
 
 ### Fixed
+- `collect_blocks` waits for a drop to land before walking to it, and digs to one it cannot walk to
+  (unless `dig` is off). From a hollow it used to leave every drop on the ground.
 - `start_using_item` now holds the use key through the client tick loop instead of a one-shot
   press the client overwrites when it re-derives key state from the physical keyboard, and
   `get_self` reports `tick` and `windowFocused` so a caller can tell which held-use regime it

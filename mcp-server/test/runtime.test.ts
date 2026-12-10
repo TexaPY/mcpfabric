@@ -130,6 +130,26 @@ test("collect_blocks walks onto drops that are not at arm's length and fights of
   assert.ok(!world.calls.includes("attack:creeper-1"), "creepers are left alone");
 });
 
+test("collect_blocks waits for a falling drop to land before walking to it", async () => {
+  const { world, tool } = setup();
+  world.dropFall = 3;
+  world.set({ x: 6, y: 64, z: 2 }, "minecraft:oak_log");
+  const out = await tool("collect_blocks", { blocks: ["oak_log"], count: 1, waitSeconds: 30 });
+  assert.match(out, /\[done\][\s\S]*inventory \+oak_log×1/);
+  const walks = world.paths.filter((p) => p.reachRadius === 0.5);
+  assert.deepEqual(walks.map((p) => p.y), [64], "one walk, to where the drop landed");
+});
+
+test("collect_blocks digs to a drop it cannot walk to unless digging is off", async () => {
+  for (const dig of [true, false]) {
+    const { world, tool } = setup();
+    world.set({ x: 2, y: 64, z: 2 }, "minecraft:oak_log").walled.add("2,64,2");
+    const out = await tool("collect_blocks", { blocks: ["oak_log"], count: 1, dig, waitSeconds: 30 });
+    assert.match(out, dig ? /inventory \+oak_log×1/ : /inventory \+nothing[\s\S]*still on the ground/);
+    assert.equal(world.paths.some((p) => p.reachRadius === 0.5 && p.allowDig === true), dig);
+  }
+});
+
 test("craft_item crafts intermediates, makes and places a crafting table, and uses it", async () => {
   const world = new FakeWorld();
   world.recipes = vanillaRecipes();
