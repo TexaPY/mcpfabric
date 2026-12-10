@@ -7,6 +7,8 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- Turkish translation. The in-game messages (pause and resume, approvals, recorder) now come from the
+  language files, so they can be translated like the key names. Fabric and NeoForge.
 - `get_self` now also reports `botTick`: the bot controller's own tick count, the same
   clock `sequence_status` receipts are stamped with. Unlike `tick` (the player's tick
   count) it stays monotonic across a respawn or dimension change. Fabric and NeoForge.

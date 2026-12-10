@@ -99,8 +99,7 @@ public final class RecorderHandlers {
 			start.addProperty("held", itemId(p.getMainHandItem()));
 			start.add("inventory", json(counts(p)));
 			add("start", start);
-			AiControl.chat(Component.literal("Recording your actions for a test. Up to " + MAX_STEPS + " steps or "
-					+ MAX_MS / 60_000 + " minutes; the AI stops it when you are done."));
+			AiControl.chat(Component.translatable("mcpfabric.recorder.started", MAX_STEPS, MAX_MS / 60_000));
 			return status();
 		}));
 
@@ -323,7 +322,8 @@ public final class RecorderHandlers {
 		finishing = false;
 		recording = false;
 		stopReason = reason;
-		AiControl.chat(Component.literal("Recording stopped (" + reason.replace('_', ' ') + "), " + steps.size() + " steps."));
+		AiControl.chat(Component.translatable("mcpfabric.recorder.stopped",
+				Component.translatable("mcpfabric.recorder.reason." + reason), steps.size()));
 	}
 
 	private static void reset() {

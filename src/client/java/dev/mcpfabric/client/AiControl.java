@@ -52,9 +52,7 @@ public final class AiControl {
 		long last = Takeover.lastActionMillis();
 		if (last != 0 && last != hintedAction && mc.player != null) {
 			if (last - hintedAction > IDLE_MILLIS) {
-				overlay(Component.literal("AI has control. Press ")
-						.append(keyName())
-						.append(" to take it back."));
+				overlay(Component.translatable("mcpfabric.ai.has_control", keyName()));
 			}
 			hintedAction = last;
 		}
@@ -62,7 +60,7 @@ public final class AiControl {
 
 	public static void pause() {
 		if (Takeover.paused()) {
-			chat(Component.literal("The AI is already paused. ").append(resumeHint()));
+			chat(Component.translatable("mcpfabric.ai.already_paused", keyName()));
 			return;
 		}
 		Takeover.setPaused(true);
@@ -76,37 +74,38 @@ public final class AiControl {
 		if (mc.player != null && mc.player.isUsingItem()) mc.player.stopUsingItem();
 		McpFabric.supervisor().stop();
 		McpFabric.events().emit("ai_paused", new JsonObject());
-		overlay(Component.literal("AI paused: you have control."));
-		chat(Component.literal("AI paused. Its actions are refused until you resume. ").append(resumeHint()));
+		overlay(Component.translatable("mcpfabric.ai.paused.overlay"));
+		chat(Component.translatable("mcpfabric.ai.paused", keyName()));
 	}
 
 	public static void resume() {
 		if (!Takeover.paused()) {
-			chat(Component.literal("The AI is not paused. Press ").append(keyName()).append(" or run /mcpfabric stop to pause it."));
+			chat(Component.translatable("mcpfabric.ai.not_paused", keyName()));
 			return;
 		}
 		Takeover.setPaused(false);
 		McpFabric.events().emit("ai_resumed", new JsonObject());
-		overlay(Component.literal("AI resumed."));
-		chat(Component.literal("AI resumed. Press ").append(keyName()).append(" or run /mcpfabric stop to pause it again."));
+		overlay(Component.translatable("mcpfabric.ai.resumed.overlay"));
+		chat(Component.translatable("mcpfabric.ai.resumed", keyName()));
 	}
 
 	public static void status() {
 		boolean server = Minecraft.getInstance().getSingleplayerServer() != null;
-		String state = Takeover.paused() ? "paused (you have control)" : "active";
-		chat(Component.literal("AI " + state + ". Bridge on " + McpFabric.config().host + ":" + McpFabric.bridgePort()
-				+ (server ? ", integrated server" : "") + ". Toggle with ").append(keyName()).append("."));
+		Component state = Component.translatable(Takeover.paused() ? "mcpfabric.ai.state.paused" : "mcpfabric.ai.state.active");
+		String bridge = McpFabric.config().host + ":" + McpFabric.bridgePort();
+		chat(Component.translatable(server ? "mcpfabric.ai.status.integrated_server" : "mcpfabric.ai.status", state, bridge, keyName()));
 	}
 
 	/** A request waiting for the player (called on a bridge thread). */
 	public static void showApproval(Approvals.Pending p) {
 		Minecraft.getInstance().execute(() -> {
-			chat(Component.literal("AI asks #" + p.id() + ": ")
-					.append(Component.literal(p.summary()).withStyle(ChatFormatting.WHITE))
-					.append(Component.literal(" · ").append(APPROVE_KEY.getTranslatedKeyMessage().copy().withStyle(ChatFormatting.GREEN))
-							.append(" approve, ").append(DENY_KEY.getTranslatedKeyMessage().copy().withStyle(ChatFormatting.RED))
-							.append(" deny (or /mcpfabric approve|deny " + p.id() + "), " + Approvals.TIMEOUT_SECONDS + " s")));
-			overlay(Component.literal("AI asks for approval: ").append(Component.literal(p.summary()).withStyle(ChatFormatting.YELLOW)));
+			chat(Component.translatable("mcpfabric.approval.request", p.id(),
+					Component.literal(p.summary()).withStyle(ChatFormatting.WHITE),
+					APPROVE_KEY.getTranslatedKeyMessage().copy().withStyle(ChatFormatting.GREEN),
+					DENY_KEY.getTranslatedKeyMessage().copy().withStyle(ChatFormatting.RED),
+					Approvals.TIMEOUT_SECONDS));
+			overlay(Component.translatable("mcpfabric.approval.request.overlay",
+					Component.literal(p.summary()).withStyle(ChatFormatting.YELLOW)));
 		});
 	}
 
@@ -114,10 +113,10 @@ public final class AiControl {
 	public static void answer(int id, boolean approve) {
 		Approvals.Pending p = Approvals.answer(id, approve);
 		if (p == null) {
-			chat(Component.literal(id == 0 ? "Nothing is waiting for approval." : "No request #" + id + " is waiting."));
+			chat(id == 0 ? Component.translatable("mcpfabric.approval.none") : Component.translatable("mcpfabric.approval.unknown", id));
 			return;
 		}
-		chat(Component.literal((approve ? "Approved #" : "Denied #") + p.id() + ": " + p.summary()));
+		chat(Component.translatable(approve ? "mcpfabric.approval.approved" : "mcpfabric.approval.denied", p.id(), p.summary()));
 	}
 
 	/** A message from the AI to the local player only: chat (or the action bar), never sent to the server. */
@@ -128,10 +127,6 @@ public final class AiControl {
 		} else {
 			addChat(Component.literal("[AI] ").withStyle(ChatFormatting.AQUA).append(message));
 		}
-	}
-
-	private static Component resumeHint() {
-		return Component.literal("Press ").append(keyName()).append(" or run /mcpfabric resume.");
 	}
 
 	private static MutableComponent keyName() {
