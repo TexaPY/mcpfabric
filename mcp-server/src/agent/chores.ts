@@ -3,8 +3,8 @@ import type { InvItem, NearbyEntity } from "./body.js";
 import { distance, fmtDistance, fmtItems, fmtPos, fullId, shortId, type Pos } from "./format.js";
 import { JobFailure, type JobContext } from "./jobs.js";
 import type { AgentRuntime } from "./runtime.js";
-import { centerOf, eyeOf, isNotFound, itemDelta, pickUpDrops, placeNextToPlayer, REACH, totalItems, travel } from "./skills.js";
-import { bestWeapon, clearBehind, Guard, MELEE, NEUTRAL, vitals, waitFor } from "./survival.js";
+import { centerOf, explore, eyeOf, isNotFound, itemDelta, pickUpDrops, placeNextToPlayer, REACH, totalItems, travel } from "./skills.js";
+import { bestWeapon, clearBehind, Guard, MELEE, NEUTRAL, readyTools, vitals, waitFor } from "./survival.js";
 
 const floorPos = (p: Pos): Pos => ({ x: Math.floor(p.x), y: Math.floor(p.y + 0.2), z: Math.floor(p.z) });
 
@@ -17,6 +17,8 @@ export interface FightOptions {
   radius?: number;
   maxSeconds?: number;
   minHealth?: number;
+  /** How many times to walk on and look again when none of the named targets are around. */
+  search?: number;
 }
 
 /** Hunt mobs: pick the best weapon, chase, hit at full strength, collect the drops. Never players. */
@@ -31,11 +33,13 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
   const before = await rt.body.itemCounts();
   const skip = new Set<string>();
   const killed: Record<string, number> = {};
+  let searches = 0;
   const total = () => Object.values(killed).reduce((a, b) => a + b, 0);
   const summary = async (why: string) =>
     `${why}: killed ${fmtItems(killed) || "nothing"}; inventory +${fmtItems(itemDelta(before, await rt.body.itemCounts())) || "nothing"}`;
 
   await equipBest(rt, ctx);
+  await readyTools(rt);
   // Keep the weapon in hand: taking it out again for each hit costs its strength.
   const weapon = bestWeapon(await rt.body.inventory());
   if (weapon) await rt.body.selectHotbar(weapon.slot);
@@ -45,6 +49,11 @@ export async function fight(rt: AgentRuntime, ctx: JobContext, opts: FightOption
     await vitals(rt, ctx, minHealth);
     const around = await rt.body.entities(radius, types.length > 0 ? ["hostile", "passive"] : ["hostile"]);
     const target = around.find((e) => !skip.has(e.uuid) && (types.length === 0 || types.includes(e.type)));
+    if (!target && types.length > 0 && searches < (opts.search ?? 0)) {
+      ctx.progress(`looking for ${what} (${++searches}/${opts.search})`);
+      await explore(rt, ctx, { legs: 1 });
+      continue;
+    }
     if (!target) {
       if (total() > 0) return summary(`no more ${what} within ${radius}m`);
       throw new JobFailure(`no ${what} ${skip.size > 0 ? "in reach" : "around"} within ${radius}m`);
@@ -310,4 +319,76 @@ async function exchange(rt: AgentRuntime, item: InvItem, target: number): Promis
   await rt.body.containerClick(from, "pickup");
   await rt.body.containerClick(target, "pickup");
   await rt.body.containerClick(from, "pickup");
+}
+
+// ----- death ------------------------------------------------------------------------------------
+
+/** Respawn if needed, go back to where the player died and pick everything up again. */
+export async function recoverItems(rt: AgentRuntime, ctx: JobContext): Promise<string> {
+  let self = await rt.body.self();
+  if (self.health <= 0) {
+    ctx.progress("respawning");
+    await rt.body.closeScreen();
+    const alive = await waitFor(ctx, async () => {
+      // There is no player for a moment while the world changes.
+      self = await rt.body.self().catch(() => self);
+      return self.health > 0;
+    }, 15_000, 500);
+    if (!alive) throw new JobFailure("could not respawn");
+    ctx.log(`respawned @ ${fmtPos(self)}`);
+    await ctx.sleep(1000);
+    self = await rt.body.self();
+  }
+  if (self.gameMode === "spectator") throw new JobFailure("you are a spectator now (hardcore): nothing can be picked up");
+  const death = self.lastDeath;
+  if (!death) throw new JobFailure("the game does not know where you died (no death yet, or an older mod)");
+  if (death.dimension !== self.dimension) {
+    throw new JobFailure(`you died in ${shortId(death.dimension)} @ ${fmtPos(death)}, and you are in ${shortId(self.dimension)}: go through a portal first`);
+  }
+  const world = await rt.world();
+  const spot = { dim: death.dimension, x: death.x, y: death.y, z: death.z };
+  if (!rt.memory.findAt(world, spot, ["event"])) {
+    rt.memory.add(world, { kind: "event", title: "died here", tags: ["death"], pos: spot, importance: 0.6 });
+  }
+  const before = await rt.body.itemCounts();
+  // Items only age while their area is loaded: they last 5 minutes from the moment someone is near.
+  await travel(rt, ctx, death, { reach: 3, sprint: true });
+  await waitFor(ctx, async () => (await rt.body.entities(12, ["item"])).length > 0, 3000, 500);
+  const around: Pos[] = [];
+  for (const dx of [-4, 0, 4]) for (const dz of [-4, 0, 4]) around.push({ x: death.x + dx, y: death.y, z: death.z + dz });
+  await pickUpDrops(rt, ctx, around, totalItems(before), { maxWalks: 60, dig: true });
+  const gained = itemDelta(before, await rt.body.itemCounts());
+  if (Object.keys(gained).length === 0) throw new JobFailure(`nothing left to pick up @ ${fmtPos(death)}: gone, burned or taken`);
+  await equipBest(rt, ctx);
+  const left = (await rt.body.entities(12, ["item"])).length;
+  return `recovered ${fmtItems(gained, 60)} @ ${fmtPos(death)}${left > 0 ? `; ${left} drop${left === 1 ? " is" : "s are"} still there` : ""}`;
+}
+
+// ----- guard duty -------------------------------------------------------------------------------
+
+/** Stay at a spot, eat, and fight what comes: nobody defends the player while no job runs. */
+export async function standGuard(rt: AgentRuntime, ctx: JobContext, opts: { seconds?: number } = {}): Promise<string> {
+  const until = Date.now() + (opts.seconds ?? 600) * 1000;
+  const post = floorPos(await vitals(rt, ctx, 4));
+  const guard = new Guard(rt, ctx);
+  await equipBest(rt, ctx);
+  await readyTools(rt);
+  let fights = 0;
+  let checkedAt = Date.now();
+  while (Date.now() < until) {
+    ctx.checkpoint();
+    ctx.progress(`on guard @ ${fmtPos(post)}, ${Math.ceil((until - Date.now()) / 1000)} s left, ${fights} fight${fights === 1 ? "" : "s"}`);
+    if ((await guard.check()) === "moved") fights++;
+    else if (Date.now() - checkedAt > 5000) {
+      const self = await vitals(rt, ctx, 4);
+      checkedAt = Date.now();
+      if (distance(self, centerOf(post)) > 3) {
+        await travel(rt, ctx, post, { reach: 1, allowDig: false, allowPillar: false }).catch((err: unknown) => {
+          if (!(err instanceof JobFailure)) throw err;
+        });
+      }
+    }
+    await ctx.sleep(250);
+  }
+  return `guard duty over after ${fights} fight${fights === 1 ? "" : "s"}`;
 }

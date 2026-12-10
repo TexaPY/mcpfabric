@@ -7,6 +7,11 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- New jobs around the base: `recover_items`, `store_items`, `fetch_item`, `tend_farm`, `breed_animals`,
+  `mine_tunnel` and `stand_guard`.
+- `listen_to_player`: wait for the player to write to the AI in the game chat, with any MCP client.
+- `build_structure` builds what it cannot reach from the ground from a pillar, which it removes again.
+- `get_self` reports `lastDeath`, and nearby entities whether they are a `baby`. Fabric and NeoForge.
 - New jobs: `fight_mobs` (fight or hunt), `follow_entity`, `sleep_in_bed`, `eat_food`, `equip_armor`, and
   `do_steps`, which runs several jobs in a row.
 - `craft_item` also smelts and cooks, and plans through recipes that its own first steps unlock.
@@ -22,6 +27,11 @@ All notable changes to this project are documented here. The format is based on
   `{selectedSlot}` object instead of a bare "ok". Fabric and NeoForge.
 
 ### Fixed
+- `plan_craft` hung the MCP server on items whose recipes form many loops, such as beds (wool and dyes).
+  Plans also ask for raw iron or wheat instead of the block they are packed in, and mix kinds of wood.
+- Walking down a cliff in steps no longer overshoots a ledge and takes fall damage. Fabric and NeoForge.
+- Navigation found no path at all while the player stood on farmland, a dirt path, soul sand or a slab.
+  Fabric and NeoForge.
 - `collect_blocks` waits for a drop to land before walking to it, and digs to one it cannot walk to
   (unless `dig` is off). From a hollow it used to leave every drop on the ground.
 - `start_using_item` now holds the use key through the client tick loop instead of a one-shot

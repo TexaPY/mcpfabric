@@ -31,6 +31,8 @@ export interface SelfState extends Pos {
   selectedSlot: number;
   /** In a bed; missing with an older mod. */
   sleeping?: boolean;
+  /** Where the player died last; missing before the first death and with an older mod. */
+  lastDeath?: Pos & { dimension: string };
 }
 
 export interface InvItem {
@@ -87,6 +89,8 @@ export interface NearbyEntity extends Pos {
   kind: "item" | "player" | "hostile" | "passive" | "display" | "other";
   distance: number;
   health?: number;
+  /** Not grown up; missing on adults and with an older mod. */
+  baby?: boolean;
   item?: { id: string; count: number };
 }
 
@@ -161,6 +165,13 @@ export interface PlaceAtResult {
   note?: string;
 }
 
+/** An event of the mod's ring buffer (chat, deaths, damage...). */
+export interface GameEvent {
+  id: number;
+  type: string;
+  data?: Record<string, unknown>;
+}
+
 export class Body {
   constructor(private readonly bridge: Bridge) {}
 
@@ -197,6 +208,21 @@ export class Body {
   async entities(radius: number, kinds: NearbyEntity["kind"][] = []): Promise<NearbyEntity[]> {
     const r = await this.bridge.call<EntitiesResult>("perception.entities", { radius, kinds });
     return r.entities;
+  }
+
+  /** Recent events, oldest first, with ids above `sinceId`; `lastId` is the newest id of all. */
+  events(types: string[], sinceId: number, limit = 100): Promise<{ events: GameEvent[]; lastId: number }> {
+    return this.bridge.call("events.getRecent", { types, sinceId, limit });
+  }
+
+  /** Right-click an entity with the held item (feed, shear, trade). */
+  useEntity(uuid: string): Promise<{ result?: string }> {
+    return this.bridge.call("interact.useEntity", { uuid });
+  }
+
+  /** Leave the screen that is open; on the death screen this respawns. */
+  closeScreen(): Promise<unknown> {
+    return this.bridge.call("screen.close");
   }
 
   /** Attack an entity; ok is false when it was out of reach and nothing was sent. */

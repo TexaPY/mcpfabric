@@ -324,6 +324,16 @@ test("do_steps stops at a failed step, skips an optional one and refuses bad ste
   await assert.rejects(tool("do_steps", { steps: [{ tool: "do_steps", args: { steps: [log] } }] }), /not a job tool/);
 });
 
+test("a job runs down an archer that hits it", async () => {
+  const { world, tool } = setup();
+  world.give("minecraft:iron_sword", 1, 2);
+  world.mobs.push({ uuid: "s", type: "minecraft:skeleton", x: 10, y: 64, z: 9, health: 14 });
+  setTimeout(() => (world.player.health = 17), 2000);
+  const out = await tool("stand_guard", { seconds: 10, waitSeconds: 30 });
+  assert.match(out, /shot at by a skeleton @ 10 64 9: going for it[\s\S]*the skeleton is gone/);
+  assert.equal(world.mobs.length, 0);
+});
+
 test("beds are only used where they do not explode", async () => {
   const { world, tool } = setup();
   world.dayTime = 14_000;

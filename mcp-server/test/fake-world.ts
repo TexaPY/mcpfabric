@@ -24,6 +24,9 @@ export class FakeWorld implements Bridge {
   /** Worn items by equipment slot name. */
   worn: Record<string, { id: string; count: number } | undefined> = {};
   /** The stack on the mouse cursor. */
+  /** Events of the ring buffer; ids count up from 1. */
+  events: { id: number; type: string; data?: Record<string, unknown> }[] = [];
+  lastDeath: (P & { dimension: string }) | undefined;
   private cursor: { id: string; count: number } | undefined;
   /** Inventory slot → stack (0-8 hotbar, 9-35 main). */
   slots = new Map<number, { id: string; count: number }>();
@@ -42,7 +45,7 @@ export class FakeWorld implements Bridge {
   /** Dropped items lying in the world. */
   drops: { uuid: string; id: string; count: number; x: number; y: number; z: number; fall: number }[] = [];
   /** Hostile mobs around the player. */
-  mobs: { uuid: string; type: string; x: number; y: number; z: number; health: number; kind?: string; loot?: string; lit?: boolean }[] = [];
+  mobs: { uuid: string; type: string; x: number; y: number; z: number; health: number; kind?: string; loot?: string; lit?: boolean; baby?: boolean; fed?: boolean }[] = [];
   /** Mobs come this much closer with every look at the entities; like a lit creeper, they stand still from 3 blocks until the player is 7 away. */
   mobStep = 0;
   private seq = 0;
@@ -120,7 +123,21 @@ export class FakeWorld implements Bridge {
       case "session.info":
         return { worldId: this.worldId, kind: "singleplayer", name: "test" };
       case "player.getState":
-        return { x: p.x, y: p.y, z: p.z, yaw: 0, pitch: 0, health: p.health, maxHealth: 20, food: p.food, sleeping: p.sleeping, dimension: p.dimension, gameMode: "survival", onGround: true, inWater: false, selectedSlot: p.selected };
+        return { x: p.x, y: p.y, z: p.z, yaw: 0, pitch: 0, health: p.health, maxHealth: 20, food: p.food, sleeping: p.sleeping, dimension: p.dimension, gameMode: "survival", onGround: true, inWater: false, selectedSlot: p.selected, ...(this.lastDeath ? { lastDeath: this.lastDeath } : {}) };
+      case "events.getRecent":
+        return { events: this.events.filter((e) => e.id > a.sinceId && (a.types as string[]).includes(e.type)), lastId: this.events.at(-1)?.id ?? 0 };
+      case "screen.close":
+        if (p.health <= 0) Object.assign(p, { health: 20, x: 0.5, y: 64, z: 0.5 });
+        return "ok";
+      case "interact.useEntity": {
+        const mob = this.mobs.find((m) => m.uuid === a.uuid);
+        const held = this.slots.get(p.selected);
+        if (!mob || mob.baby || mob.fed || held?.id !== "minecraft:wheat") return { result: "Pass" };
+        mob.fed = true;
+        this.removeItem(held.id, 1);
+        if (this.mobs.filter((m) => m.fed && m.type === mob.type).length % 2 === 0) this.mobs.push({ ...mob, uuid: `baby-${++this.seq}`, baby: true });
+        return { result: "Success" };
+      }
       case "player.getInventory": {
         const items = [...this.slots].map(([slot, s]) => ({ slot, ...s }));
         return { selectedSlot: p.selected, hotbar: items.filter((i) => i.slot < 9), main: items.filter((i) => i.slot >= 9) };
@@ -148,7 +165,7 @@ export class FakeWorld implements Bridge {
           const [x, y, z] = k.split(",").map(Number) as [number, number, number];
           if (!inArea(x, z)) continue;
           if (POI.test(id)) pois.push({ id, x, y, z, ...(/chest|barrel/.test(id) ? { container: true } : {}) });
-          if (find.includes(id)) found.push({ id, x, y, z, exposed: this.exposed({ x, y, z }) });
+          if (find.includes(id.replace(/\[.*$/, ""))) found.push({ id: id.replace(/\[.*$/, ""), x, y, z, exposed: this.exposed({ x, y, z }) });
         }
         return { dimension: p.dimension, player: { x: p.x, y: p.y, z: p.z }, radius, chunks, pois, found };
       }
@@ -215,7 +232,7 @@ export class FakeWorld implements Bridge {
         }
         const all = [
           ...this.drops.map((d) => ({ uuid: d.uuid, type: "minecraft:item", kind: "item", x: d.x, y: d.y, z: d.z, item: { id: d.id, count: d.count } })),
-          ...this.mobs.map((m) => ({ uuid: m.uuid, type: m.type, kind: m.kind ?? "hostile", x: m.x, y: m.y, z: m.z, health: m.health })),
+          ...this.mobs.map((m) => ({ uuid: m.uuid, type: m.type, kind: m.kind ?? "hostile", x: m.x, y: m.y, z: m.z, health: m.health, ...(m.baby ? { baby: true } : {}) })),
         ]
           .map((e) => ({ ...e, distance: Math.hypot(e.x - p.x, e.y - p.y, e.z - p.z) }))
           .filter((e) => e.distance <= (a.radius ?? 16) && (kinds.length === 0 || kinds.includes(e.kind)))
@@ -279,7 +296,7 @@ export class FakeWorld implements Bridge {
         const id = this.blockAt(a as P);
         if (id) {
           this.blocks.delete(key(a as P));
-          this.drops.push({ uuid: `drop-${++this.seq}`, id: DROPS[id] ?? id, count: 1, x: Math.floor(a.x) + 0.5, y: Math.floor(a.y) + this.dropFall, z: Math.floor(a.z) + 0.5, fall: this.dropFall });
+          this.drops.push({ uuid: `drop-${++this.seq}`, id: DROPS[id.replace(/\[.*$/, "")] ?? id.replace(/\[.*$/, ""), count: 1, x: Math.floor(a.x) + 0.5, y: Math.floor(a.y) + this.dropFall, z: Math.floor(a.z) + 0.5, fall: this.dropFall });
         }
         return { started: true };
       }
@@ -296,6 +313,16 @@ export class FakeWorld implements Bridge {
         const held = this.slots.get(p.selected);
         if (!held) return { result: "PASS" };
         const target = { x: a.x, y: a.y + 1, z: a.z };
+        if (/_hoe$/.test(held.id)) {
+          this.blocks.set(key(a as P), "minecraft:farmland");
+          return { result: "SUCCESS" };
+        }
+        if (held.id === "minecraft:wheat_seeds") {
+          if (this.blockAt(a as P) !== "minecraft:farmland") return { result: "PASS" };
+          this.blocks.set(key(target), "minecraft:wheat[age=0]");
+          this.removeItem(held.id, 1);
+          return { result: "SUCCESS" };
+        }
         this.blocks.set(key(target), held.id);
         this.removeItem(held.id, 1);
         return { result: "SUCCESS" };
@@ -394,6 +421,20 @@ export class FakeWorld implements Bridge {
       }
       case "container.click": {
         const furnace = this.open && /furnace|smoker/.test(this.open.type);
+        if (this.open && /9x3/.test(this.open.type) && a.mode === "quick_move" && a.slot >= 27) {
+          // Shift-click from the player's part into the chest: onto its own kind, else a free slot.
+          const at = key(this.open.pos!);
+          const items = this.containers.get(at) ?? new Map<number, { id: string; count: number }>();
+          this.containers.set(at, items);
+          const from = a.slot >= 54 ? a.slot - 54 : a.slot - 18;
+          const s = this.slots.get(from);
+          if (!s) return "ok";
+          const same = [...items].find(([, i]) => i.id === s.id);
+          if (same) items.set(same[0], { id: s.id, count: same[1].count + s.count });
+          else items.set([...Array(27).keys()].find((i) => !items.has(i))!, s);
+          this.slots.delete(from);
+          return "ok";
+        }
         if (furnace && a.mode === "quick_move") {
           const items = this.containers.get(key(this.open!.pos!));
           const s = items?.get(a.slot);

@@ -27,9 +27,12 @@ import { ACT, OVERWRITE, READ, STEER, WRITE, type ToolAnnotations } from "../too
 import { describe, facing, relative } from "./egocentric.js";
 import { formatGoalTree, GOAL_STATUSES, isOpen } from "./goals.js";
 import { formatJob, JobFailure, type JobContext } from "./jobs.js";
+import { breed, farm, fetchItem, store } from "./homestead.js";
+import { listen, type Hearing } from "./listen.js";
 import { formatMemory, MEMORY_KINDS, MEMORY_STATUSES, SentLedger, type Memory, type MemoryKind } from "./memory.js";
+import { mineTunnel } from "./mining.js";
 import { formatObserveReport } from "./observe.js";
-import { equipBest, fight, follow, sleepTillMorning } from "./chores.js";
+import { equipBest, fight, follow, recoverItems, sleepTillMorning, standGuard } from "./chores.js";
 import { parseSchematic, planToSchematic, readSchematicFile, schematicsDir, schematicToPlan, shownPath, writeSchematic, writeSchematicFile } from "./schematic.js";
 import { collectRecipes, formatPlan, plan } from "./planner.js";
 import type { AgentRuntime } from "./runtime.js";
@@ -43,6 +46,8 @@ export class AgentSession {
   /** Owner id of the jobs this session starts. */
   readonly id = randomUUID();
   readonly ledger = new SentLedger();
+  /** What listen_to_player has reported so far. */
+  readonly hearing: Hearing = {};
 }
 
 export interface AgentToolDef {
@@ -886,13 +891,14 @@ export const AGENT_TOOLS: AgentToolDef[] = [
       targets: z.array(z.string()).max(12).optional().describe('Entity types, e.g. ["cow","pig"] or ["zombie"]. Default: hostile mobs.'),
       count: z.number().int().min(1).max(64).optional().describe("Stop after this many kills (default: when none are left)."),
       radius: z.number().int().min(4).max(48).optional().default(16).describe("Search radius in blocks."),
-      maxSeconds: z.number().int().min(10).max(900).optional().default(120),
+      search: z.number().int().min(0).max(12).optional().default(4).describe("With targets: how many stretches of unexplored land to walk when none are around."),
+      maxSeconds: z.number().int().min(10).max(900).optional().default(300),
     },
     annotations: WRITE,
     job: async (rt, args) => ({
       kind: "fight",
       summary: `${args.count ? `${args.count}× ` : ""}${args.targets?.length ? (args.targets as string[]).map((t) => shortId(fullId(t))).join("/") : "hostile mobs"}`,
-      run: (ctx) => fight(rt, ctx, { targets: args.targets, count: args.count, radius: args.radius, maxSeconds: args.maxSeconds }),
+      run: (ctx) => fight(rt, ctx, { targets: args.targets, count: args.count, radius: args.radius, maxSeconds: args.maxSeconds, search: args.search }),
     }),
   }),
   jobTool({
@@ -945,6 +951,101 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     }),
   }),
   jobTool({
+    name: "stand_guard",
+    title: "Stay and defend yourself (job)",
+    description:
+      "Background job: stay where you are, eat when hungry and fight what comes. Nothing defends the player while no job runs, so start this before waiting, thinking for long or listening to the player outside a safe room; job_cancel ends it.",
+    inputSchema: { seconds: z.number().int().min(5).max(1800).optional().default(600) },
+    annotations: WRITE,
+    job: async (rt, args) => ({ kind: "guard", summary: `for ${args.seconds} s`, run: (ctx) => standGuard(rt, ctx, { seconds: args.seconds }) }),
+  }),
+  jobTool({
+    name: "recover_items",
+    title: "Get the things back after dying (job)",
+    description:
+      "Background job: respawn if the death screen is open, walk back to where the player died, pick up everything that lies there and put the armor on again. Dropped items last 5 minutes once their area is loaded, so do this first.",
+    inputSchema: {},
+    annotations: WRITE,
+    job: async (rt) => ({ kind: "recover", summary: "dropped items", run: (ctx) => recoverItems(rt, ctx) }),
+  }),
+  jobTool({
+    name: "store_items",
+    title: "Put items away (job)",
+    description:
+      "Background job: walk to the chests and barrels around and put items away, each next to its own kind where possible, the rest where there is room; places a chest from the inventory when needed. Keeps tools, weapons, armor, food, torches, buckets, beds and one stack of building blocks, unless items says what to store.",
+    inputSchema: {
+      items: z.array(z.string()).max(36).optional().describe("Only these items."),
+      keep: z.array(z.string()).max(36).optional().describe("Never these items."),
+      radius: z.number().int().min(4).max(48).optional().default(24).describe("Which containers count, in blocks."),
+    },
+    annotations: WRITE,
+    job: async (rt, args) => ({
+      kind: "store",
+      summary: args.items?.length ? (args.items as string[]).map((i) => shortId(fullId(i))).join("/") : "what is not needed on the way",
+      run: (ctx) => store(rt, ctx, { items: args.items, keep: args.keep, radius: args.radius }),
+    }),
+  }),
+  jobTool({
+    name: "fetch_item",
+    title: "Get an item from storage (job)",
+    description: "Background job: take an item out of the containers remembered around (whole stacks, at least count), nearest first, looking into unopened ones when none is known to hold it.",
+    inputSchema: {
+      item: z.string(),
+      count: z.number().int().min(1).max(640).optional().default(1),
+      radius: z.number().int().min(4).max(200).optional().default(64),
+    },
+    annotations: WRITE,
+    job: async (rt, args) => ({
+      kind: "fetch",
+      summary: `${args.count}× ${shortId(fullId(args.item))}`,
+      run: (ctx) => fetchItem(rt, ctx, { item: args.item, count: args.count, radius: args.radius }),
+    }),
+  }),
+  jobTool({
+    name: "tend_farm",
+    title: "Tend the fields (job)",
+    description:
+      "Background job: harvest the ripe wheat, carrots, potatoes, beetroot and nether wart around, replant them, and plant empty farmland with seeds from the inventory. till first turns that many dirt or grass blocks near water into farmland (needs a hoe).",
+    inputSchema: {
+      radius: z.number().int().min(4).max(48).optional().default(16),
+      plant: z.string().optional().describe('What to plant on empty farmland, e.g. "carrot" or "wheat_seeds". Default: any seeds you have.'),
+      till: z.number().int().min(1).max(80).optional(),
+    },
+    annotations: WRITE,
+    job: async (rt, args) => ({ kind: "farm", summary: `within ${args.radius}m`, run: (ctx) => farm(rt, ctx, { radius: args.radius, plant: args.plant, till: args.till }) }),
+  }),
+  jobTool({
+    name: "breed_animals",
+    title: "Breed animals (job)",
+    description: "Background job: feed pairs of grown animals with what they like from the inventory (cows, sheep and goats wheat; pigs carrots, potatoes or beetroot; chickens seeds; rabbits carrots) and wait for the young. An animal can breed every 5 minutes.",
+    inputSchema: {
+      animal: z.string().describe('"cow", "sheep", "pig", "chicken"...'),
+      pairs: z.number().int().min(1).max(16).optional().default(1),
+      radius: z.number().int().min(4).max(40).optional().default(24),
+    },
+    annotations: WRITE,
+    job: async (rt, args) => ({ kind: "breed", summary: `${args.pairs}× ${args.animal}`, run: (ctx) => breed(rt, ctx, { animal: args.animal, pairs: args.pairs, radius: args.radius }) }),
+  }),
+  jobTool({
+    name: "mine_tunnel",
+    title: "Mine a lit tunnel (job)",
+    description:
+      "Background job: dig a staircase down to a level and a straight tunnel there, 1 wide and 2 high, with torches against monsters (made from coal and sticks when there are none), mining the ores that show in its walls and their veins, then walk back. Turns away from water and lava and fills gaps in the floor. Stops when the inventory is full or the pickaxe is about to break. Iron is most common around level 16, diamonds around -59.",
+    inputSchema: {
+      y: z.number().int().min(-64).max(320).optional().describe("Level of the tunnel floor; default: where you stand."),
+      direction: z.enum(["north", "east", "south", "west"]).optional().describe("Default: where you look."),
+      length: z.number().int().min(1).max(200).optional().default(32),
+      comeBack: z.boolean().optional().default(true),
+      maxSeconds: z.number().int().min(30).max(1800).optional().default(900),
+    },
+    annotations: WRITE,
+    job: async (rt, args) => ({
+      kind: "mine",
+      summary: `${args.length}m ${args.direction ?? "ahead"}${args.y !== undefined ? ` at level ${args.y}` : ""}`,
+      run: (ctx) => mineTunnel(rt, ctx, { y: args.y, direction: args.direction, length: args.length, comeBack: args.comeBack, maxSeconds: args.maxSeconds }),
+    }),
+  }),
+  jobTool({
     name: "do_steps",
     title: "Several jobs in a row (job)",
     description:
@@ -953,7 +1054,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
       steps: z
         .array(
           z.object({
-            tool: z.string().describe("travel_to, explore, collect_blocks, craft_item, build_structure, fight_mobs, follow_entity, sleep_in_bed, eat_food or equip_armor."),
+            tool: z.string().describe("A job tool: travel_to, collect_blocks, craft_item, fight_mobs, store_items, mine_tunnel, sleep_in_bed..."),
             args: z.record(z.string(), z.unknown()).optional().describe("The arguments of that tool."),
             optional: z.boolean().optional().describe("Go on when this step fails."),
           }),
@@ -974,6 +1075,18 @@ export const AGENT_TOOLS: AgentToolDef[] = [
       return { kind: "steps", summary: steps.map((s) => s.tool).join(" → "), run: (ctx) => runSteps(ctx, steps) };
     },
   }),
+  {
+    name: "listen_to_player",
+    title: "Wait for the player to say something",
+    description:
+      'Wait until your user writes to you in the game chat (a line starting with the prefix, e.g. "@ai get some wood"), your player dies or your job ends; returns at once when that already happened since the last call. Call it in a loop to be talked to from inside the game: answer with show_message, do what was asked, listen again. Only the local player\'s own chat counts: it is your user speaking, other players are never reported.',
+    inputSchema: {
+      seconds: z.number().int().min(1).max(600).optional().default(50).describe("How long to wait. Clients that limit tool calls to a minute need 50 or less."),
+      prefix: z.string().max(20).optional().default("@ai").describe('What such a line starts with. "" takes every line the player writes: then answer only with show_message, since send_chat speaks as the player.'),
+    },
+    annotations: READ,
+    run: (rt, session, args) => listen(rt, session.hearing, session.id, { seconds: args.seconds, prefix: args.prefix.trim() }),
+  },
   {
     name: "job_status",
     title: "Job status",

@@ -336,7 +336,10 @@ public final class PerceptionHandlers {
 			o.addProperty("y", e.getY());
 			o.addProperty("z", e.getZ());
 			o.addProperty("distance", Math.sqrt(e.distanceToSqr(player)));
-			if (e instanceof LivingEntity living) o.addProperty("health", living.getHealth());
+			if (e instanceof LivingEntity living) {
+				o.addProperty("health", living.getHealth());
+				if (living.isBaby()) o.addProperty("baby", true);
+			}
 			if (e instanceof ItemEntity item) {
 				JsonObject stack = new JsonObject();
 				stack.addProperty("id", String.valueOf(BuiltInRegistries.ITEM.getKey(item.getItem().getItem())));

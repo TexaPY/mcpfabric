@@ -84,7 +84,8 @@ that need them. It reads `perception.entities` and `perception.scan`, so it need
 ## Jobs
 
 `travel_to`, `explore`, `collect_blocks`, `craft_item`, `build_structure`, `fight_mobs`, `follow_entity`,
-`sleep_in_bed`, `eat_food`, `equip_armor` and `do_steps` start background jobs and return at once.
+`sleep_in_bed`, `eat_food`, `equip_armor`, `stand_guard`, `recover_items`, `store_items`, `fetch_item`, `tend_farm`,
+`breed_animals`, `mine_tunnel` and `do_steps` start background jobs and return at once.
 You can also pass `waitSeconds` to block for a while. Follow a job with `job_status`, which
 long-polls, and stop it with `job_cancel`. Only one job runs at a time, because there is one body.
 A job belongs to the MCP session that started it: other sessions cannot see or cancel it, and
@@ -94,12 +95,15 @@ Jobs look after the body, the kind of "modes" Mindcraft runs underneath the lang
 
 - **Food and rest.** Before each step a job eats when food is down to 14 (or health is down and food
   too low to heal): the food that fills best without waste, never what poisons, golden apples only at
-  low health. When health drops to the limit (6 by default) and nothing hostile is near, it rests until
-  it has healed some. If that does not help, the job stops with a clear reason.
-- **Self-defence.** While walking or mining, a job hits hostile mobs within melee range at full attack
-  strength with the best sword or axe of the hotbar, then takes its tool in hand again. Endermen,
+  low health. When health drops to the limit (6 by default), it rests until it has healed some; with
+  monsters about it first digs itself in and closes the hole. If that does not help, the job stops with
+  a clear reason.
+- **Self-defence.** When a hostile mob gets within melee range, a job stops to fight it: it hits at full
+  attack strength with the best sword or axe and steps back in between, then goes on with its work. Endermen,
   zombified piglins, piglins and spiders are only hit back. Without the reflex, mobs keep pushing the
   bot back until navigation gives up.
+- **Archers** (skeletons, strays, pillagers...) that hit the player or come close are run down; with little
+  health left the job gets away from them instead.
 - **Creepers** are fought from the edge of their fuse range: the job lets one come, hits it, backs off
   beyond 7 blocks (which puts the fuse out) and repeats. It then goes on where it was.
 
@@ -119,8 +123,8 @@ Jobs look after the body, the kind of "modes" Mindcraft runs underneath the lang
   blocks that no tool it has can harvest. When none are exposed, it tunnels to a buried one up to
   16 blocks away (`dig: false` turns that off). It walks within reach, mines and confirms the block broke.
   It then walks onto the dropped item where it actually landed, found through the entity list,
-  because the pickup range is barely more than a block. At the end it sweeps up any drops that
-  bounced away.
+  because the pickup range is barely more than a block. It picks up a few drops at a time and
+  sweeps up at the end. The best tools of the bag are moved into the hotbar first.
 - **craft_item**: crafts the intermediates (planks → sticks → tool) through the recipe book, and uses
   the 2×2 grid or a crafting table. It walks to a table nearby, or places one from the inventory if
   there is none. It prefers unlocked recipes; when those are not enough it plans with locked ones and
@@ -129,11 +133,23 @@ Jobs look after the body, the kind of "modes" Mindcraft runs underneath the lang
   or charcoal first, wood only when the plan does not need it.
 - **fight_mobs**: puts on the best armor, takes the best weapon, chases the nearest target, hits and
   steps back, and picks up the drops. Without `targets` it fights what is hostile; naming animals hunts
-  them. It never attacks players.
+  them, walking on to unexplored land when none are around (`search`). It never attacks players.
 - **follow_entity**: stays near the nearest player (or mob of a type) for a set time, without digging.
 - **sleep_in_bed**: uses a bed within 48 blocks, or places one from the inventory and takes it along
   again. It clears monsters around the bed first and refuses outside the overworld, where beds explode.
 - **eat_food**, **equip_armor**: eat until full; wear the best armor and a shield.
+- **stand_guard**: stays at a spot, eats and fights what comes. Nothing defends the player while no job
+  runs, so use it while waiting or listening.
+- **recover_items**: after a death, respawns, walks back to where the player died (the game remembers
+  the place), picks everything up and dresses again. The death is remembered on the map.
+- **store_items**, **fetch_item**: put away what is not needed on the way into the chests and barrels
+  around, next to its own kind where possible; take an item out of the containers in memory.
+- **tend_farm**: harvests ripe crops, replants them and plants empty farmland; `till` makes new
+  farmland next to water with a hoe.
+- **breed_animals**: feeds pairs of grown animals and waits for the young.
+- **mine_tunnel**: digs a staircase down to a level and a 1×2 tunnel there, lights it, follows the ore
+  veins that show in its walls and walks back. Unlike `collect_blocks` it does not look through
+  stone. It never opens a block next to water or lava: it turns instead.
 - **do_steps**: runs other jobs one after another in one job, without a model round-trip in between.
   All steps are checked before the first one starts. It stops at a failed step and says what is left;
   steps marked `optional` may fail.
@@ -143,6 +159,14 @@ Jobs look after the body, the kind of "modes" Mindcraft runs underneath the lang
   that is not part of the plan. A block with nothing to place it against yet is retried after the
   others, so a roof closes from its edges inward. Then it runs the same check as `build_verify`. `method: "set"` writes
   the blocks on the server instead (needs `enableWorldWrite`, no items).
+
+## Talking to the player
+
+`listen_to_player` waits until the player writes to the AI in the game chat (`@ai get some wood`), dies,
+or a job ends. A model that calls it in a loop can be talked to from inside the game with any MCP
+client: answer with `show_message`, act, listen again. Only the local player's own lines count. They are
+the user speaking; what other players write is never reported as a request. In Claude Code, a channel
+(see the README) pushes the same things without a loop.
 
 ## Building
 
@@ -286,8 +310,9 @@ these two tools. Other hosts get a short text summary from `open_dashboard`.
   segment against the blocks the client sees; when the world changes on the way, the step fails
   (`dig_failed`, `unsafe_dig`, `pillar_failed`) and the job plans again.
 - Break times are estimated without enchantments or effects, so digging may be quicker than planned.
-- `build_structure` only places what it can reach from where it can stand: a tall build needs
-  scaffolding in the plan, or `method: "set"`.
+- `build_structure` only places what it can reach. For a tall build it stands on a pillar beside it, up
+  to 24 blocks high, and takes it down again; that needs dirt or cobblestone in the hotbar beyond
+  what the plan uses, and open ground next to the structure.
 - On 1.21.2+ **multiplayer**, the client only sees the recipes it has unlocked. The rest cannot be
   planned or placed. In singleplayer, the integrated server's full recipe list is used for planning
   (`known: false` marks what the recipe book cannot place yet).
