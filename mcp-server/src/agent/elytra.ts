@@ -147,7 +147,7 @@ export async function flyTo(rt: AgentRuntime, ctx: JobContext, target: Pos, opts
     if (!(await holdRockets(rt))) throw new JobFailure("no firework rockets to take off with");
     for (let attempt = 0; attempt < 3; attempt++) {
       // Face the way to go: a rocket fired at a hillside or a tree hurts.
-      await rt.body.look({ yaw: yawTo(self, target), pitch: -55 });
+      await rt.body.look({ yaw: yawTo(self, target), pitch: -80 });
       await rt.body.jump();
       // Open the wings on the way down from the jump: a second press of jump in the air.
       for (let i = 0; i < 12; i++) {
@@ -185,6 +185,7 @@ export async function flyTo(rt: AgentRuntime, ctx: JobContext, target: Pos, opts
     }
     ctx.log(`took off @ ${fmtPos(self)}`);
     let tookOffAt = Date.now();
+    const healthAtStart = self.health;
     let retries = 0;
     let lastRocket = Date.now();
     let heights = surface(await rt.body.scan({ radius: 4 }));
@@ -197,8 +198,9 @@ export async function flyTo(rt: AgentRuntime, ctx: JobContext, target: Pos, opts
       await ctx.sleep(TICK_MS);
       self = await rt.body.self();
       if (self.onGround && Date.now() - tookOffAt < 4000 && horizontal(self, target) > 30) {
-        // Down again right after the start: it hit something. Try again a couple of times.
-        if (++retries > 2 || self.health <= minHealth) throw new JobFailure(`could not get into the air @ ${fmtPos(self)} (health ${Math.round(self.health)})`);
+        // Down again right after the start: it hit something. Try again once, unless that hurt.
+        const hurt = self.health < healthAtStart - 2;
+        if (++retries > 1 || hurt || self.health <= minHealth) throw new JobFailure(`could not get into the air @ ${fmtPos(self)} (health ${Math.round(self.health)})`);
         ctx.log(`back on the ground after the take-off (health ${Math.round(self.health)}): again`);
         await takeOff();
         tookOffAt = Date.now();
@@ -240,10 +242,12 @@ export async function flyTo(rt: AgentRuntime, ctx: JobContext, target: Pos, opts
         await rt.body.look({ yaw, pitch });
         continue;
       }
-      // Cruise above the highest ground ahead.
+      // Cruise above the highest ground ahead. Right after the start, climb nearly straight up until
+      // clear of the hills around: a shallow climb once flew into a hillside at full speed.
       const cruise = Math.max(MIN_CRUISE, highestAhead(heights, self, goal, 96) + CLEARANCE);
+      const nearHills = highestAhead(heights, self, goal, 32) + 12;
       const climb = self.y < cruise - 6;
-      const pitch = lowHealth ? 15 : climb ? -35 : self.y > cruise + 20 ? 12 : -2;
+      const pitch = lowHealth ? 15 : self.y < nearHills ? -70 : climb ? -35 : self.y > cruise + 20 ? 12 : -2;
       await rt.body.look({ yaw, pitch });
       if (!lowHealth && Date.now() - lastRocket > ROCKET_EVERY_MS && (climb || speed < 1.2)) {
         if (await holdRockets(rt)) {
