@@ -165,10 +165,13 @@ export async function flyTo(rt: AgentRuntime, ctx: JobContext, target: Pos, opts
         await rt.body.setInput({ jump: false });
         continue;
       }
-      if (landing && dGoal < Math.max(24, above * 1.3)) {
-        // Approach: a glide slope towards the spot, no rockets; steeper when high above it.
-        const slope = Math.min(40, Math.max(12, (Math.atan2(above, Math.max(dGoal, 1)) * 180) / Math.PI));
-        await rt.body.look({ yaw, pitch: dGoal < 3 ? 60 : slope });
+      const speed = Math.hypot(self.motion?.x ?? 0, self.motion?.z ?? 0);
+      if (landing && dGoal < above * 2.4 + 12) {
+        // Approach on a shallow slope (a steep dive ends in the ground at full speed), no rockets;
+        // close to the ground the nose comes up to bleed speed, then it settles down gently.
+        let pitch = Math.min(25, Math.max(8, (Math.atan2(above, Math.max(dGoal, 1)) * 180) / Math.PI));
+        if (above < 12) pitch = speed > 0.6 ? -15 : 12;
+        await rt.body.look({ yaw, pitch });
         continue;
       }
       // Cruise above the highest ground ahead.
@@ -176,7 +179,6 @@ export async function flyTo(rt: AgentRuntime, ctx: JobContext, target: Pos, opts
       const climb = self.y < cruise - 6;
       const pitch = lowHealth ? 15 : climb ? -35 : self.y > cruise + 20 ? 12 : -2;
       await rt.body.look({ yaw, pitch });
-      const speed = Math.hypot(self.motion?.x ?? 0, self.motion?.z ?? 0);
       if (!lowHealth && Date.now() - lastRocket > ROCKET_EVERY_MS && (climb || speed < 1.2)) {
         if (await holdRockets(rt)) {
           await rt.body.useItem();

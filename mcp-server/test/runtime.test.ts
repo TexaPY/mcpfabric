@@ -366,3 +366,13 @@ test("a job leaves a creeper's range between hits, then goes on with its work", 
   assert.match(out, /\[done\][\s\S]*broke 1\/1 oak_log/);
   assert.ok(farthest > 7, `it got out of the fuse range (${farthest.toFixed(1)})`);
 });
+
+test("a job under water swims up for air before it runs out", async () => {
+  const { world, tool } = setup();
+  world.give("minecraft:stone_pickaxe", 1, 0);
+  world.set({ x: 3, y: 64, z: 0 }, "minecraft:stone");
+  Object.assign(world.player, { inWater: true, air: 60, y: 58 });
+  const out = await tool("collect_blocks", { blocks: ["stone"], count: 1, waitSeconds: 30 });
+  assert.match(out, /out of breath under water \(air 60\/300\): swimming up/);
+  assert.equal(world.player.air, 300);
+});

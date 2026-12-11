@@ -19,7 +19,7 @@ const HARD_NEEDS_PICK = /(stone|_ore)$/;
 
 export class FakeWorld implements Bridge {
   blocks = new Map<string, string>();
-  player = { x: 0.5, y: 64, z: 0.5, health: 20, food: 20, dimension: "minecraft:overworld", selected: 0, sleeping: false };
+  player = { x: 0.5, y: 64, z: 0.5, health: 20, food: 20, dimension: "minecraft:overworld", selected: 0, sleeping: false, inWater: false, air: 300 };
   dayTime = 1000;
   /** Worn items by equipment slot name. */
   worn: Record<string, { id: string; count: number } | undefined> = {};
@@ -123,7 +123,7 @@ export class FakeWorld implements Bridge {
       case "session.info":
         return { worldId: this.worldId, kind: "singleplayer", name: "test" };
       case "player.getState":
-        return { x: p.x, y: p.y, z: p.z, yaw: 0, pitch: 0, health: p.health, maxHealth: 20, food: p.food, sleeping: p.sleeping, dimension: p.dimension, gameMode: "survival", onGround: true, inWater: false, selectedSlot: p.selected, ...(this.lastDeath ? { lastDeath: this.lastDeath } : {}) };
+        return { x: p.x, y: p.y, z: p.z, yaw: 0, pitch: 0, health: p.health, maxHealth: 20, food: p.food, sleeping: p.sleeping, dimension: p.dimension, gameMode: "survival", onGround: !p.inWater, inWater: p.inWater, air: p.air, maxAir: 300, selectedSlot: p.selected, ...(this.lastDeath ? { lastDeath: this.lastDeath } : {}) };
       case "events.getRecent":
         return { events: this.events.filter((e) => e.id > a.sinceId && (a.types as string[]).includes(e.type)), lastId: this.events.at(-1)?.id ?? 0 };
       case "screen.close":
@@ -261,6 +261,11 @@ export class FakeWorld implements Bridge {
         return { ok: true };
       }
       case "control.setInput": {
+        // Swimming up: the head comes out and the lungs fill.
+        if (a.jump && p.inWater) {
+          p.y = Math.max(p.y, 62);
+          p.air = 300;
+        }
         // Walking backwards from the nearest mob, or forwards to it (the bot faces its target);
         // never closer than 1.5 blocks. Strafing is not modelled.
         const mob = [...this.mobs].sort((a1, b1) => Math.hypot(a1.x - p.x, a1.z - p.z) - Math.hypot(b1.x - p.x, b1.z - p.z))[0];

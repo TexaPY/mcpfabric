@@ -465,12 +465,37 @@ export async function pickUpDrops(
     if (!walked && dig) walked = await walkToDrop(rt, ctx, target, true);
     if (!walked) unreachable.add(drop.uuid);
     // Fresh drops cannot be picked up for 10 ticks; wait until the inventory actually grows.
-    if (await waitFor(ctx, async () => totalItems(await rt.body.itemCounts()) > carried, walked ? 1500 : 500, 250)) {
+    let grew = await waitFor(ctx, async () => totalItems(await rt.body.itemCounts()) > carried, walked ? 1500 : 500, 250);
+    if (!grew && (await swimUpTo(rt, ctx, drop))) {
+      unreachable.delete(drop.uuid);
+      grew = await waitFor(ctx, async () => totalItems(await rt.body.itemCounts()) > carried, 1000, 250);
+    }
+    if (grew) {
       got = true;
       carried = totalItems(await rt.body.itemCounts());
     }
   }
   return got;
+}
+
+/**
+ * A drop floating on the water above a player who walked the bottom: swim up to it. True when it
+ * tried. Without this the player waited on the lake bed for things that float, and drowned.
+ */
+async function swimUpTo(rt: AgentRuntime, ctx: JobContext, drop: NearbyEntity): Promise<boolean> {
+  const self = await rt.body.self();
+  if (!self.inWater || drop.y < self.y + 1) return false;
+  await rt.body.lookAt({ x: drop.x, y: drop.y, z: drop.z });
+  await rt.body.setInput({ jump: true, forward: horizontalDistance(self, drop) > 0.8 });
+  try {
+    await waitFor(ctx, async () => {
+      const s = await rt.body.self();
+      return !s.inWater || s.y >= drop.y - 1 || horizontalDistance(s, drop) < 0.6;
+    }, 6000, 200);
+  } finally {
+    await rt.body.setInput({ jump: false, forward: false });
+  }
+  return true;
 }
 
 /** The drop once it lies still: there is no path to an item in mid-air. Undefined when it is gone. */

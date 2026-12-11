@@ -28,6 +28,9 @@ export interface SelfState extends Pos {
   gameMode: string;
   onGround: boolean;
   inWater: boolean;
+  /** Breath left under water (300 is full); missing with an older mod. */
+  air?: number;
+  maxAir?: number;
   /** Gliding with an elytra; missing with an older mod. */
   fallFlying?: boolean;
   motion?: { x: number; y: number; z: number };

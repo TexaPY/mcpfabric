@@ -112,7 +112,35 @@ const mortal = (s: SelfState) => s.gameMode === "survival" || s.gameMode === "ad
  * The player's state, fit to go on: eats when hungry (or hurt and able to heal), and rests for a
  * while when health is low and nothing hostile is near. Throws when health stays low.
  */
+/** Breath below this (of 300) sends the player up for air. */
+const LOW_AIR = 150;
+
+/**
+ * Under water and running out of breath: stop whatever moves the player and swim straight up until
+ * the lungs are full again. True when it had to. Jobs drowned while walking on a lake bed.
+ */
+export async function surfaceForAir(rt: AgentRuntime, ctx: JobContext): Promise<boolean> {
+  let s = await rt.body.self();
+  if (!s.inWater || s.air === undefined || s.air >= LOW_AIR) return false;
+  ctx.log(`out of breath under water (air ${s.air}/${s.maxAir ?? 300}): swimming up`);
+  await rt.body.navStop().catch(() => {});
+  await rt.body.look({ pitch: -60 });
+  await rt.body.setInput({ jump: true, forward: false, back: false });
+  try {
+    const deadline = Date.now() + 12_000;
+    while (Date.now() < deadline) {
+      await ctx.sleep(200);
+      s = await rt.body.self();
+      if (s.health <= 0 || (s.air ?? 300) >= (s.maxAir ?? 300) - 10 || !s.inWater) break;
+    }
+  } finally {
+    await rt.body.setInput({ jump: false });
+  }
+  return true;
+}
+
 export async function vitals(rt: AgentRuntime, ctx: JobContext, minHealth: number): Promise<SelfState> {
+  await surfaceForAir(rt, ctx);
   let s = await rt.body.self();
   if (s.health <= 0) throw new JobFailure("you died; recover_items respawns and fetches what you dropped");
   if (!mortal(s)) return s;
@@ -380,6 +408,7 @@ export class Guard {
   private readyAt = 0;
   private health?: number;
   private archerAgainAt = 0;
+  private lastBreath = 0;
 
   constructor(
     private readonly rt: AgentRuntime,
@@ -391,6 +420,10 @@ export class Guard {
     const now = Date.now();
     if (now - this.lastLook < 250) return undefined;
     this.lastLook = now;
+    if (now - this.lastBreath >= 1000) {
+      this.lastBreath = now;
+      if (await surfaceForAir(this.rt, this.ctx)) return "moved";
+    }
     const mobs = await hostiles(this.rt, ARCHER_RANGE);
     if (await this.avoidCreeper(mobs)) return "moved";
     if (await this.answerArcher(mobs)) return "moved";
