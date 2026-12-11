@@ -440,4 +440,8 @@ test("the companion understands its friend's chat, in Turkish and English", asyn
   assert.equal(kind("balık tut"), "fish");
   assert.equal(kind("bana 3 balık getir"), undefined, "a fish to give is not a fishing trip (no word for it yet)");
   assert.equal(kind("evin etrafına çit çek"), "fence");
+  assert.equal(kind("bize bir köy bul"), "village");
+  assert.equal(kind("buraya ev yap"), "house");
+  assert.equal(kind("hayvan ağılı yap"), "pen");
+  assert.equal(kind("burada bekle"), "wait");
 });

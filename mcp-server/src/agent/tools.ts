@@ -29,6 +29,7 @@ import { formatGoalTree, GOAL_STATUSES, isOpen } from "./goals.js";
 import { formatJob, JobFailure, type JobContext } from "./jobs.js";
 import { breed, farm, fenceHome, fetchItem, lightBase, makeArmor, mineTrips, smeltAll, sortChests, store } from "./homestead.js";
 import { fish } from "./fish.js";
+import { animalPen, buildHouse, findVillage } from "./places.js";
 import { netherTrip } from "./nether.js";
 import { trade } from "./trade.js";
 import { listen, type Hearing } from "./listen.js";
@@ -1099,6 +1100,33 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     inputSchema: { radius: z.number().int().min(4).max(32).optional().default(16) },
     annotations: WRITE,
     job: async (rt, args) => ({ kind: "sort", summary: `within ${args.radius}m`, run: (ctx) => sortChests(rt, ctx, { radius: args.radius }) }),
+  }),
+  jobTool({
+    name: "find_village",
+    title: "Find a village (job)",
+    description: "Background job: a remembered village is reported at once; else explore leg by leg until a village bell (or villagers) comes into view, remember it (tag village) and walk up to it.",
+    inputSchema: {
+      maxSeconds: z.number().int().min(60).max(1800).optional().default(600),
+      walk: z.boolean().optional().default(true).describe("Walk up to it once found."),
+    },
+    annotations: WRITE,
+    job: async (rt, args) => ({ kind: "village", summary: "find one", run: (ctx) => findVillage(rt, ctx, { maxSeconds: args.maxSeconds, walk: args.walk }) }),
+  }),
+  jobTool({
+    name: "build_house",
+    title: "Build a small house (job)",
+    description: "Background job: put up a 5×5 one-room plank house (door to the south, two windows, a torch inside) on open flat ground right next to the player (south, north, east or west, whichever is clear). Takes 94 planks (made from logs when short) and a door; refuses a spot with more than a few blocks in the way.",
+    inputSchema: {},
+    annotations: WRITE,
+    job: async (rt) => ({ kind: "house", summary: "a small house south of here", run: (ctx) => buildHouse(rt, ctx) }),
+  }),
+  jobTool({
+    name: "animal_pen",
+    title: "Build an animal pen (job)",
+    description: "Background job: fence a 7×7 pen just east of the player (gate on the south side), then lure the animals around into it with what they eat (wheat: cows and sheep; carrots: pigs; seeds: chickens) and shut the gate.",
+    inputSchema: { animals: z.number().int().min(1).max(12).optional().default(6) },
+    annotations: WRITE,
+    job: async (rt, args) => ({ kind: "pen", summary: `up to ${args.animals} animals`, run: (ctx) => animalPen(rt, ctx, { animals: args.animals }) }),
   }),
   jobTool({
     name: "smelt_ores",

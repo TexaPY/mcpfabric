@@ -393,6 +393,27 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     assert.deepEqual(ids("4,64,1"), ["minecraft:diamond", "minecraft:raw_iron"], "the empty barrel became the ores box");
     assert.match(await tool("sort_chests", { waitSeconds: 30 }), /already sorted: ores @ 4 64 1; wood @ 2 64 1; wood @ 2 64 3/);
   },
+  find_village: async ({ world, tool }) => {
+    world.set({ x: 10, y: 64, z: 6 }, "minecraft:bell");
+    assert.match(await tool("find_village", { waitSeconds: 30 }), /\[done\][\s\S]*found a village @ 10 64 6/);
+    assert.match(await tool("find_village", { waitSeconds: 30 }), /\[done\][\s\S]*a village is remembered @ 10 64 6/);
+  },
+  build_house: async ({ world, tool }) => {
+    assert.match(await tool("build_house", { waitSeconds: 20 }), /\[failed\][\s\S]*a small house takes 94 planks/);
+    world.give("minecraft:oak_planks", 64, 1).give("minecraft:oak_planks", 40, 2).give("minecraft:oak_door", 1, 3).give("minecraft:torch", 4, 4);
+    const out = await tool("build_house", { waitSeconds: 50 });
+    assert.match(out, /\[done\][\s\S]*built a small house @ -2 63 3/);
+    assert.equal(world.blocks.get("-2,67,3"), "minecraft:oak_planks", "roof corner");
+    assert.match(world.blocks.get("0,64,7") ?? "", /oak_door/);
+    assert.equal(world.blocks.get("0,64,5"), "minecraft:torch");
+  },
+  animal_pen: async ({ world, tool }) => {
+    world.give("minecraft:oak_fence", 30, 1).give("minecraft:oak_fence_gate", 1, 2);
+    const out = await tool("animal_pen", { waitSeconds: 50 });
+    assert.match(out, /\[done\][\s\S]*built a pen @ 5 64 0 \(2\d fences/);
+    assert.match(world.blocks.get("5,64,3") ?? "", /oak_fence_gate/);
+    assert.match(out, /no animal around to bring in/);
+  },
   smelt_ores: async ({ world, tool }) => {
     assert.match(await tool("smelt_ores", { waitSeconds: 20 }), /\[failed\][\s\S]*no raw_iron\/raw_gold\/raw_copper to smelt in the bag/);
     world.set({ x: 2, y: 64, z: 1 }, "minecraft:furnace").give("minecraft:raw_iron", 3).give("minecraft:coal", 3);

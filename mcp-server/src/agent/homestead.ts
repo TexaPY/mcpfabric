@@ -821,11 +821,29 @@ export async function fenceHome(rt: AgentRuntime, ctx: JobContext, opts: { radiu
   const self = await vitals(rt, ctx, 6);
   const home = await findHome(rt, self, 300);
   if (!home?.pos) throw new JobFailure("no remembered home or base to fence in");
-  const c = { x: Math.floor(home.pos.x), y: Math.floor(home.pos.y), z: Math.floor(home.pos.z) };
+  const ring = await fenceRing(rt, ctx, home.pos, r);
+  return `put ${ring.placed} fence${ring.placed === 1 ? "" : "s"} around ${home.title} (${r} blocks out, gate on the south side)${ring.skipped ? `; ${ring.skipped} spots were water, walls or trees` : ""}${ring.short ? "; ran out of fences before the ring was closed" : ""}`;
+}
+
+/**
+ * A square of fence `r` blocks out from `center`, on the ground wherever there is ground, with a
+ * gate in the middle of the south side; crafts oak fences and a gate when short.
+ */
+export async function fenceRing(
+  rt: AgentRuntime,
+  ctx: JobContext,
+  center: Pos,
+  r: number,
+  opts: { leaveGateOpen?: boolean } = {},
+): Promise<{ placed: number; skipped: number; short: boolean; gate?: Pos; opening?: Pos }> {
+  const self = await rt.body.self();
+  const c = { x: Math.floor(center.x), y: Math.floor(center.y), z: Math.floor(center.z) };
   const ring: Pos[] = [];
   for (let d = -r; d <= r; d++) ring.push({ x: c.x + d, y: c.y, z: c.z - r }, { x: c.x + d, y: c.y, z: c.z + r });
   for (let d = -r + 1; d <= r - 1; d++) ring.push({ x: c.x - r, y: c.y, z: c.z + d }, { x: c.x + r, y: c.y, z: c.z + d });
   const gate = { x: c.x, z: c.z + r };
+  let gateAt: Pos | undefined;
+  let opening: Pos | undefined;
   const fences = async () => Object.entries(await rt.body.itemCounts()).filter(([id]) => /_fence$/.test(id)).sort((a, b) => b[1] - a[1])[0];
   const want = ring.length - 1;
   if (((await fences())?.[1] ?? 0) < want) {
@@ -864,6 +882,10 @@ export async function fenceHome(rt: AgentRuntime, ctx: JobContext, opts: { radiu
       skipped++;
       continue;
     }
+    if (isGate && opts.leaveGateOpen) {
+      opening = feet; // the gate goes in later: a walker gets through a gap, not through a gate
+      continue;
+    }
     ctx.progress(`${isGate ? "gate" : "fence"} @ ${fmtPos(feet)} (${placed} placed)`);
     if (!(await approach(rt, ctx, feet))) {
       skipped++;
@@ -871,10 +893,12 @@ export async function fenceHome(rt: AgentRuntime, ctx: JobContext, opts: { radiu
     }
     await holdItem(rt, item);
     const res = await rt.body.placeAt(feet, item).catch(() => undefined);
-    if (res && /success|consume/i.test(res.result)) placed++;
-    else skipped++;
+    if (res && /success|consume/i.test(res.result)) {
+      placed++;
+      if (isGate) gateAt = feet;
+    } else skipped++;
   }
-  if (placed === 0) throw new JobFailure(`no fence could be placed around ${home.title}`);
+  if (placed === 0) throw new JobFailure("no fence could be placed");
   const short = (await fences()) === undefined && placed + skipped < ring.length;
-  return `put ${placed} fence${placed === 1 ? "" : "s"} around ${home.title} (${r} blocks out, gate on the south side)${skipped ? `; ${skipped} spots were water, walls or trees` : ""}${short ? "; ran out of fences before the ring was closed" : ""}`;
+  return { placed, skipped, short, ...(gateAt ? { gate: gateAt } : {}), ...(opening ? { opening } : {}) };
 }
