@@ -182,13 +182,21 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
   let moves = navMoves(opts);
   // Around a base, walk through doors instead of through walls: no digging or pillaring there
   // unless the caller asked for it (a job once dug its way out of the house through a window).
-  const nearBase = (p: Pos) =>
-    rt.memory.inBox(world, first.dimension, p.x - BASE_CARE, p.x + BASE_CARE, p.z - BASE_CARE, p.z + BASE_CARE).some((m) => m.tags.includes("base") || m.tags.includes("home"));
-  let careful = opts.allowDig === undefined && (nearBase(first) || nearBase(target));
+  const baseNear = (p: Pos) =>
+    rt.memory.inBox(world, first.dimension, p.x - BASE_CARE, p.x + BASE_CARE, p.z - BASE_CARE, p.z + BASE_CARE).find((m) => m.pos && (m.tags.includes("base") || m.tags.includes("home")));
+  const base = baseNear(target) ?? baseNear(first);
+  let careful = opts.allowDig === undefined && base !== undefined;
   if (careful) moves = { ...moves, allowDig: false, allowPillar: opts.allowPillar ?? false };
+  // Near a base with no walking route: first pillar (out of a hole), then dig, but only far
+  // enough from the base not to break into it; from there walk on carefully again.
+  let carefulStage = 0;
   let failures = 0;
   let segments = 0;
   let climbs = 0;
+  // Segments that "arrive" without getting any closer (a waypoint right below a target far
+  // overhead) are no progress either.
+  let best = Infinity;
+  let stalls = 0;
   // Far below the target (a deep cave, a mine) the walker's segments find no way up: dig
   // stairs toward it instead, then walk on from the top.
   const climb = async (self: SelfState): Promise<boolean> => {
@@ -231,12 +239,26 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
       }
       failures++;
       ctx.log(`no path from ${fmtPos(self)} (${candidates.length} waypoints tried)`);
-      if (failures >= 3 && careful) {
-        // No way without digging after all: dig, rather than give up.
-        careful = false;
-        moves = navMoves(opts);
+      if (failures >= 3 && careful && carefulStage === 0 && opts.allowPillar !== false) {
+        carefulStage = 1;
+        moves = { ...moves, allowPillar: true };
         failures = 0;
-        ctx.log("no way around near the base: digging after all");
+        ctx.log("no way around near the base: pillaring allowed, still no digging");
+        continue;
+      }
+      if (failures >= 3 && careful && carefulStage === 1 && base?.pos && opts.allowDig !== false) {
+        carefulStage = 2;
+        failures = 0;
+        // Dig only to a spot outside the base, on our side of it, then walk in through the door.
+        const bp = base.pos;
+        const dx = self.x - bp.x;
+        const dz = self.z - bp.z;
+        const len = Math.hypot(dx, dz) || 1;
+        const outside = { x: Math.round(bp.x + (dx / len) * 14), y: self.y, z: Math.round(bp.z + (dz / len) * 14) };
+        if (distance(self, outside) > 4) {
+          ctx.log(`no way around near the base: digging only up to ${fmtPos(outside)}, outside it`);
+          await travel(rt, ctx, outside, { ...opts, reach: 3, allowDig: true, allowPillar: true });
+        }
         continue;
       }
       if (failures >= 3) {
@@ -247,6 +269,20 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
     }
     const end = await waitNavigation(rt, ctx, 95_000);
     segments++;
+    const now = await rt.body.self();
+    const gap = distance(now, target);
+    if (gap < best - 1) {
+      best = gap;
+      stalls = 0;
+    } else if (++stalls >= 3) {
+      ctx.log(`${stalls} segments without getting closer (${fmtDistance(gap)} left)`);
+      if (await climb(now)) {
+        stalls = 0;
+        best = Infinity;
+        continue;
+      }
+      if (stalls >= 12) throw new JobFailure(`no progress toward ${fmtPos(target)}: stuck ${fmtDistance(gap)} away near ${fmtPos(now)}`);
+    }
     if (end === "reached") {
       failures = 0;
     } else if (end !== "interrupted") {

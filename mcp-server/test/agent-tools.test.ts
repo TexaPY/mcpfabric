@@ -176,6 +176,12 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     world.paths.length = 0;
     assert.match(await tool("travel_to", { x: 40, z: -10, waitSeconds: 30 }), /\[done\]/);
     assert.ok(world.paths.length > 0 && world.paths.every((p) => p.allowDig === false), "no digging near the base");
+    // Shut in by the base's walls: pillar, then dig only up to a spot outside it, never into it.
+    for (let x = -6; x <= 8; x++) for (let z = -6; z <= 8; z++) for (let y = 60; y <= 70; y++) world.walled.add(`${x},${y},${z}`);
+    world.paths.length = 0;
+    assert.match(await tool("travel_to", { x: 1, y: 64, z: 1, waitSeconds: 40 }), /\[failed\][\s\S]*pillaring allowed, still no digging[\s\S]*digging only up to/);
+    assert.ok(world.paths.some((p) => p.allowPillar === true && p.allowDig === false), "pillared first");
+    assert.ok(world.paths.filter((p) => p.allowDig !== false).every((p) => Math.hypot(Number(p.x) - 1, Number(p.z) - 1) > 10), "dug only outside the base");
   },
   explore: async ({ world, rt, tool }) => {
     const out = await tool("explore", { legs: 1, waitSeconds: 30 });

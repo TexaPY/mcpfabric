@@ -269,6 +269,20 @@ async function dropBelow(rt: AgentRuntime, cell: Pos, max: number): Promise<numb
   return 0;
 }
 
+/** One block straight up, on a block placed under the feet (the walker's pillar step). */
+async function pillarUp(rt: AgentRuntime, ctx: JobContext, at: Pos, guard: Guard): Promise<boolean> {
+  if (!Object.keys(await rt.body.itemCounts()).some((id) => FILLER.test(id))) return false;
+  try {
+    await open(rt, ctx, add(at, 0, 2, 0), guard);
+    await rt.body.pathTo(add(at, 0, 1, 0), { reachRadius: 0.4, timeoutSeconds: 10, allowDig: true, allowPillar: true, allowSwim: false });
+  } catch (err) {
+    if (err instanceof Blocked || isNotFound(err)) return false;
+    throw err;
+  }
+  await waitNavigation(rt, ctx, 12_000);
+  return feetOf(await rt.body.self()).y > at.y;
+}
+
 /** Make sure there is something to stand on, filling a gap with stone from the inventory. */
 async function floorAt(rt: AgentRuntime, ctx: JobContext, cell: Pos): Promise<void> {
   const [b] = await rt.body.blocks([cell]);
@@ -425,6 +439,7 @@ export async function climbOut(rt: AgentRuntime, ctx: JobContext, opts: { y?: nu
   let at = feetOf(start);
   let turns = 0;
   let steps = 0;
+  let pillars = 0;
   const openSky = async (p: Pos) =>
     (await rt.body.blocks(Array.from({ length: 24 }, (_, i) => add(p, 0, 2 + i, 0)))).every((b) => b.loaded && (b.air || (b.height ?? 1) === 0) && !FLUID.test(b.id ?? ""));
   while (opts.y !== undefined ? at.y < opts.y : !(await openSky(at))) {
@@ -444,6 +459,15 @@ export async function climbOut(rt: AgentRuntime, ctx: JobContext, opts: { y?: nu
     } catch (err) {
       if (!(err instanceof Blocked)) throw err;
       ctx.log(`${err.message}: turning`);
+      if (err.message.startsWith("a drop") && turns >= 3) {
+        // Open cave all around: no step has a floor to stand on. Pillar straight up instead.
+        if (await pillarUp(rt, ctx, at, guard)) {
+          turns = 0;
+          at = add(at, 0, 1, 0);
+          pillars++;
+          continue;
+        }
+      }
       if (++turns > 3) throw new JobFailure(`stuck at level ${at.y}: ${err.message}, and no other way up`);
       facing = (facing + turns) % 4;
       continue;
@@ -452,5 +476,5 @@ export async function climbOut(rt: AgentRuntime, ctx: JobContext, opts: { y?: nu
     at = next;
     steps++;
   }
-  return `climbed ${steps} steps up to ${fmtPos(at)}`;
+  return `climbed ${steps} steps${pillars ? ` and pillared ${pillars} blocks` : ""} up to ${fmtPos(at)}`;
 }
