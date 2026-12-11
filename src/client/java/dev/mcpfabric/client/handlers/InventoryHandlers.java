@@ -8,6 +8,7 @@ import dev.mcpfabric.handlers.support.Gates;
 import dev.mcpfabric.client.ClientMc;
 import net.minecraft.client.multiplayer.MultiPlayerGameMode;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket;
 import net.minecraft.world.entity.player.Inventory;
 //? if <26.1 {
@@ -49,9 +50,21 @@ public final class InventoryHandlers {
 			int a = toMenuSlot(ctx.getInt("slotA"));
 			int b = toMenuSlot(ctx.getInt("slotB"));
 			int id = p.inventoryMenu.containerId;
+			ItemStack beforeA = p.inventoryMenu.getSlot(a).getItem().copy();
+			ItemStack beforeB = p.inventoryMenu.getSlot(b).getItem().copy();
 			containerClick(gm, id, a, 0, "pickup", p);
 			containerClick(gm, id, b, 0, "pickup", p);
 			containerClick(gm, id, a, 0, "pickup", p);
+			// A slot that refuses the item (an elytra in the leggings slot) leaves it in hand or in
+			// place: put anything still carried back and say so instead of reporting a swap.
+			if (!p.inventoryMenu.getCarried().isEmpty()) containerClick(gm, id, a, 0, "pickup", p);
+			boolean moved = !ItemStack.matches(p.inventoryMenu.getSlot(a).getItem(), beforeA)
+					|| !ItemStack.matches(p.inventoryMenu.getSlot(b).getItem(), beforeB);
+			if (!moved && !(beforeA.isEmpty() && beforeB.isEmpty())) {
+				throw RpcException.badRequest("nothing moved: slot " + ctx.getInt("slotB") + " does not take "
+						+ (beforeA.isEmpty() ? "that item" : beforeA.getItem().toString())
+						+ " (armor slots: 36 helmet, 37 chest, 38 legs, 39 boots; 40 offhand)");
+			}
 			return Json.ok("swapped");
 		}));
 	}

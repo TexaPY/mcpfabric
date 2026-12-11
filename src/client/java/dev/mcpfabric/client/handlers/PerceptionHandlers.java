@@ -27,9 +27,11 @@ import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BedPart;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
@@ -167,6 +169,9 @@ public final class PerceptionHandlers {
 	}
 
 	private static boolean poiBlock(BlockState state) {
+		// Beds are found by their block (the head half), not their block entity: a bed placed with
+		// /setblock may have no block entity on the client, which hid it from sleep_in_bed.
+		if (state.getBlock() instanceof BedBlock) return state.getValue(BedBlock.PART) == BedPart.HEAD;
 		return POI.computeIfAbsent(state.getBlock(), b -> POI_BLOCKS.contains(blockId(b)));
 	}
 
@@ -249,7 +254,7 @@ public final class PerceptionHandlers {
 				BlockEntity be = e.getValue();
 				String id = blockId(be.getBlockState());
 				boolean container = be instanceof Container;
-				if (container || POI_BLOCK_ENTITIES.contains(id) || id.endsWith("_bed")) {
+				if (container || POI_BLOCK_ENTITIES.contains(id)) {
 					pois.add(poi(id, e.getKey(), container));
 				}
 			}

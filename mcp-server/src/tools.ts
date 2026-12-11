@@ -631,8 +631,9 @@ export const TOOLS: ToolDef[] = [
     name: "swap_slots",
     method: "inventory.swapSlots",
     title: "Swap two inventory slots",
-    description: "Client-only. Swap the items in two inventory slots via container clicks (player inventory must be the active screen-less context).",
-    inputSchema: { slotA: z.number().int().min(0).max(45), slotB: z.number().int().min(0).max(45) },
+    description:
+      "Client-only. Swap the items in two inventory slots via container clicks (player inventory must be the active screen-less context). Slots: 0-8 hotbar, 9-35 main, 36 helmet, 37 chest, 38 legs, 39 boots, 40 offhand. Fails when a slot does not take the item (an elytra goes in 37).",
+    inputSchema: { slotA: z.number().int().min(0).max(40), slotB: z.number().int().min(0).max(40) },
     annotations: ACT,
   },
 
