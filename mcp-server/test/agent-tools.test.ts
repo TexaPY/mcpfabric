@@ -195,6 +195,13 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     const out = await tool("collect_blocks", { blocks: ["oak_log"], count: 1, waitSeconds: 30 });
     assert.match(out, /\[done\][\s\S]*broke 1\/1 oak_log; inventory \+oak_log×1/);
     assert.equal(world.count("minecraft:oak_log"), 1);
+    // Near the base the house is left alone, and only blocks farther off are taken.
+    await tool("remember", { kind: "place", title: "Home", tags: ["home"], x: 0, y: 64, z: 0 });
+    world.set({ x: 3, y: 64, z: 3 }, "minecraft:oak_log").set({ x: 20, y: 64, z: 3 }, "minecraft:oak_log");
+    const near = await tool("collect_blocks", { blocks: ["oak_log"], count: 1, waitSeconds: 30 });
+    assert.match(near, /\[done\][\s\S]*left 1 oak_log alone within 12m of the base/);
+    assert.equal(world.blocks.get("3,64,3"), "minecraft:oak_log", "the one in the house stays");
+    assert.notEqual(world.blocks.get("20,64,3"), "minecraft:oak_log");
   },
   craft_item: async ({ world, tool }) => {
     world.give("minecraft:oak_planks", 2);

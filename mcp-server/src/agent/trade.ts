@@ -64,16 +64,28 @@ export async function trade(rt: AgentRuntime, ctx: JobContext, opts: TradeOption
       for (const o of offers.filter((x) => offerMatches(x, opts) && !x.outOfStock)) {
         while (done < limit) {
           ctx.checkpoint();
-          if (!affordable(o, await rt.body.itemCounts())) break;
+          // The price may sit in the two input slots already: they count as paid for.
+          const counts = await rt.body.itemCounts();
+          for (const s of (await rt.body.containerState()).slots) if (s.slot < 2) counts[s.id] = (counts[s.id] ?? 0) + s.count;
+          if (!affordable(o, counts)) break;
           const st = await rt.body.selectTrade(o.index);
           await ctx.sleep(250);
           const ready = (await rt.body.containerState()).slots.find((s) => s.slot === 2) ?? st.slots.find((s) => s.slot === 2);
           if (!ready) break;
           const had = (await rt.body.itemCounts())[o.result.id] ?? 0;
-          await rt.body.containerClick(2, "quick_move");
+          // A shift-click trades as often as the price, the stock and the bag allow: only when that is not too many.
+          const live = st.offers?.find((x) => x.index === o.index) ?? o;
+          const most = Math.min(
+            Math.floor((counts[o.costA.id] ?? 0) / o.costA.count),
+            o.costB ? Math.floor((counts[o.costB.id] ?? 0) / o.costB.count) : Infinity,
+            live.maxUses - live.uses,
+          );
+          if (most <= limit - done) await rt.body.containerClick(2, "quick_move");
+          else if (!(await takeOne(rt))) break;
           await ctx.sleep(250);
-          if (((await rt.body.itemCounts())[o.result.id] ?? 0) <= had) break;
-          done++;
+          const gained = ((await rt.body.itemCounts())[o.result.id] ?? 0) - had;
+          if (gained <= 0) break;
+          done += Math.max(1, Math.round(gained / o.result.count));
           ctx.progress(`traded ${done}×: ${fmtOffer(o)}`);
           const now = (await rt.body.containerState()).offers?.find((x) => x.index === o.index);
           if (now?.outOfStock) break;
@@ -92,6 +104,17 @@ export async function trade(rt: AgentRuntime, ctx: JobContext, opts: TradeOption
     throw new JobFailure(`no trade ${what} that the bag can pay for${seen.length ? `; offers seen:\n${seen.join("\n")}` : ""}`);
   }
   return `traded ${done} time${done === 1 ? "" : "s"}, got ${fmtItems(got, 20)}`;
+}
+
+/** One trade: pick the result up and put it into a free bag slot (the trading menu has 3 slots of its own). */
+async function takeOne(rt: AgentRuntime): Promise<boolean> {
+  const inv = await rt.body.inventory();
+  const used = new Set([...inv.hotbar, ...inv.main].map((s) => s.slot));
+  const free = [...Array(36).keys()].find((s) => !used.has(s));
+  if (free === undefined) return false;
+  await rt.body.containerClick(2, "pickup");
+  await rt.body.containerClick(3 + (free < 9 ? 27 + free : free - 9), "pickup");
+  return true;
 }
 
 /** Walk to a trader and open its screen; undefined when it will not trade. */

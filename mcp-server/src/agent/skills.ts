@@ -366,6 +366,22 @@ export interface CollectOptions {
   minHealth?: number;
   /** Tunnel to buried blocks (and dig on the way to exposed ones). Default true. */
   dig?: boolean;
+  /** Stack blocks to climb up to targets; default: the walker's own default. */
+  pillar?: boolean;
+  /** Only blocks at most this many levels above or below where the job started. */
+  maxRise?: number;
+}
+
+/** Nothing is mined this close to a remembered home or base, and the walker does not dig there. */
+export const BASE_KEEP = 12;
+
+/** Positions of the homes and bases remembered within `range` of `p`. */
+export async function basesAround(rt: AgentRuntime, p: Pos & { dimension: string }, range: number): Promise<Pos[]> {
+  const world = await rt.world();
+  return rt.memory
+    .inBox(world, p.dimension, p.x - range, p.x + range, p.z - range, p.z + range)
+    .filter((m) => m.pos && (m.tags.includes("base") || m.tags.includes("home")))
+    .map((m) => m.pos!);
 }
 
 /** Pick drops up when this many lie around, or before moving on farther than this. */
@@ -404,7 +420,7 @@ export async function collect(rt: AgentRuntime, ctx: JobContext, opts: CollectOp
     if (lying.length === 0) return;
     const spots = lying;
     lying = [];
-    if (!(await pickUpDrops(rt, ctx, spots, carried, { maxWalks: spots.length + 2, dig }))) {
+    if (!(await pickUpDrops(rt, ctx, spots, carried, { maxWalks: spots.length + 2, dig: dig && bases.length === 0 }))) {
       ctx.log(`the drop${spots.length === 1 ? "" : "s"} at ${fmtPos(spots[0]!)} ${spots.length === 1 ? "is" : "are"} still on the ground`);
     }
   };
@@ -416,6 +432,12 @@ export async function collect(rt: AgentRuntime, ctx: JobContext, opts: CollectOp
 
   const guard = new Guard(rt, ctx);
   const mined: Pos[] = [];
+  // The house is not a quarry: its floor and walls are made of what is often asked for.
+  const start = await rt.body.self();
+  const bases = await basesAround(rt, start, radius + BASE_KEEP);
+  const inBase = (b: Pos) => bases.some((h) => horizontalDistance(b, h) <= BASE_KEEP && Math.abs(b.y - h.y) <= BASE_KEEP);
+  let spared = 0;
+  let walkedOut = 0;
   while (broken < opts.count) {
     ctx.checkpoint();
     if (Date.now() > deadline) throw new JobFailure(await done("time limit reached"));
@@ -423,13 +445,40 @@ export async function collect(rt: AgentRuntime, ctx: JobContext, opts: CollectOp
     const self = await vitals(rt, ctx, minHealth);
     const eye = eyeOf(self);
     const { scan } = await rt.observe({ radius: Math.max(1, Math.ceil(radius / 16)), find: ids, findLimit: 64 });
-    const candidates = (scan.found ?? []).filter((b) => !skip.has(posKey(b)) && distance(b, self) <= radius);
+    const found = (scan.found ?? []).filter(
+      (b) => !skip.has(posKey(b)) && distance(b, self) <= radius && (opts.maxRise === undefined || Math.abs(b.y - start.y) <= opts.maxRise),
+    );
+    const candidates = found.filter((b) => !inBase(b));
+    if (found.length > candidates.length && spared === 0) {
+      spared = found.length - candidates.length;
+      ctx.log(`left ${spared} ${what} alone within ${BASE_KEEP}m of the base`);
+    }
+    const digHere = dig && !inBase(self);
     const byDistance = (a: Pos, b: Pos) => distance(centerOf(a), eye) - distance(centerOf(b), eye);
     const exposed = candidates.filter((b) => b.exposed !== false).sort(byDistance);
     // With nothing exposed left, tunnel to the nearest buried one, but only a short way.
     const buried = dig ? candidates.filter((b) => b.exposed === false && distance(b, self) <= BURIED_RANGE).sort(byDistance) : [];
     const block = exposed[0] ?? buried[0];
     const tunnel = !exposed[0] && block !== undefined;
+    // Only the base's own blocks in sight (the scan reports the nearest): walk out of it and look again.
+    if (!block && found.length > 0 && bases.length > 0 && walkedOut < 4) {
+      const home = bases.sort((a, b) => horizontalDistance(a, self) - horizontalDistance(b, self))[0]!;
+      const away = horizontalDistance(self, home);
+      const turn = (walkedOut * Math.PI) / 2;
+      const [dx, dz] = away > 2 ? [(self.x - home.x) / away, (self.z - home.z) / away] : [1, 0];
+      const out = {
+        x: Math.floor(home.x + (dx * Math.cos(turn) - dz * Math.sin(turn)) * (BASE_KEEP + 10)),
+        y: Math.floor(self.y),
+        z: Math.floor(home.z + (dx * Math.sin(turn) + dz * Math.cos(turn)) * (BASE_KEEP + 10)),
+      };
+      walkedOut++;
+      ctx.log(`all the ${what} in sight is part of the base: walking out to ${fmtPos(out)}`);
+      await travel(rt, ctx, out, { reach: 4 }).catch((err: unknown) => {
+        if (!(err instanceof JobFailure)) throw err;
+        ctx.log(`could not walk out: ${err.message}`);
+      });
+      continue;
+    }
     if (!block) {
       const far = candidates[0];
       throw new JobFailure(
@@ -461,7 +510,7 @@ export async function collect(rt: AgentRuntime, ctx: JobContext, opts: CollectOp
     if (tunnel ? horizontalDistance(self, centre) > 1.6 || Math.abs(self.y - block.y) > 1.5 : distance(eye, centre) > REACH - 0.3) {
       ctx.progress(`${tunnel ? "tunnelling" : "walking"} to ${shortId(probe.id)} @ ${fmtPos(block)}`);
       try {
-        await rt.body.pathTo(block, { reachRadius: tunnel ? 1.5 : 3.5, timeoutSeconds: tunnel ? 90 : 40, allowDig: dig });
+        await rt.body.pathTo(block, { reachRadius: tunnel ? 1.5 : 3.5, timeoutSeconds: tunnel ? 90 : 40, allowDig: digHere, ...(opts.pillar !== undefined ? { allowPillar: opts.pillar } : {}) });
         if ((await waitNavigation(rt, ctx, tunnel ? 95_000 : 45_000)) === "interrupted") continue;
       } catch (err) {
         if (!isNotFound(err)) throw err;
@@ -506,7 +555,7 @@ export async function collect(rt: AgentRuntime, ctx: JobContext, opts: CollectOp
   }
   await pickUp();
   // Anything that bounced away or fell while other blocks were mined.
-  await pickUpDrops(rt, ctx, mined, totalItems(await rt.body.itemCounts()), { maxWalks: 8, dig });
+  await pickUpDrops(rt, ctx, mined, totalItems(await rt.body.itemCounts()), { maxWalks: 8, dig: dig && bases.length === 0 });
   return done("done");
 }
 

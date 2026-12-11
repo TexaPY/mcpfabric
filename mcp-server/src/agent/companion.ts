@@ -334,7 +334,12 @@ export class Companion {
 
   /** Read the friend's new chat lines and act on the first command. */
   private async hear(): Promise<string | undefined> {
-    this.since ??= (await this.rt.body.events(["chat"], Number.MAX_SAFE_INTEGER, 1)).lastId;
+    if (this.since === undefined) {
+      this.since = (await this.rt.body.events(["chat"], Number.MAX_SAFE_INTEGER, 1)).lastId;
+      // The player's own name always works as the prefix: "Claude, come".
+      const me = (await this.rt.body.session().catch(() => undefined))?.player;
+      if (me && !this.prefixes.some((p) => p.toLowerCase() === me.toLowerCase())) this.prefixes = [...this.prefixes, me];
+    }
     const { events, lastId } = await this.rt.body.events(["chat"], this.since);
     this.since = lastId;
     let did: string | undefined;

@@ -7,7 +7,7 @@ import type { Plan } from "./build.js";
 import { distance, fmtItems, fmtPos, fullId, shortId, type Pos } from "./format.js";
 import { JobFailure, type JobContext } from "./jobs.js";
 import type { AgentRuntime } from "./runtime.js";
-import { buildStructure, centerOf, collect, holdItem, itemDelta, travel } from "./skills.js";
+import { buildStructure, centerOf, collect, holdItem, itemDelta, travel, waitNavigation } from "./skills.js";
 import { waitFor } from "./survival.js";
 
 const NETHER = "minecraft:the_nether";
@@ -31,17 +31,56 @@ async function findPortal(rt: AgentRuntime, chunks: number): Promise<Pos | undef
 
 /** Walk into the portal block and wait until the world changes to `to`. */
 async function goThrough(rt: AgentRuntime, ctx: JobContext, portal: Pos, to: string): Promise<boolean> {
+  // Over there the way back may need a few blocks dug or stacked: netherrack is no house.
+  const free = to === OVERWORLD;
   try {
-    await travel(rt, ctx, portal, { reach: 0.6, allowDig: false, allowPillar: false });
+    await travel(rt, ctx, portal, { reach: 0.6, allowDig: free, allowPillar: free });
   } catch (err) {
     if (!(err instanceof JobFailure)) throw err;
     ctx.log(`walking into the portal: ${err.message}`);
   }
-  // Stand still in it: the walker can stop a step short.
-  await rt.body.lookAt(centerOf(portal));
-  await rt.body.setInput({ forward: true });
-  await ctx.sleep(400);
-  await rt.body.stopMoving();
+  // Step into it in short nudges and stand still there: the game needs four seconds inside.
+  const inside = async () => {
+    const me = await rt.body.self();
+    return Math.floor(me.x) === portal.x && Math.floor(me.z) === portal.z && Math.abs(Math.floor(me.y) - portal.y) <= 2;
+  };
+  // Just come through it, the game ignores the portal until the player has stepped out of it:
+  // out sideways, across the portal's plane (walking along it stays inside).
+  if (await inside()) {
+    const [px, , pz] = await rt.body.blocks([
+      { x: portal.x + 1, y: portal.y, z: portal.z },
+      { x: portal.x, y: portal.y, z: portal.z },
+      { x: portal.x, y: portal.y, z: portal.z + 1 },
+    ]);
+    const alongX = /nether_portal|obsidian/.test(px?.id ?? "") || !/nether_portal|obsidian/.test(pz?.id ?? "");
+    const sides = alongX ? [{ x: portal.x, z: portal.z + 1 }, { x: portal.x, z: portal.z - 1 }] : [{ x: portal.x + 1, z: portal.z }, { x: portal.x - 1, z: portal.z }];
+    // Walk out on solid ground only: a portal over a drop is no place to hop off.
+    const cells = sides.flatMap((p) => [0, 1].map((up) => ({ x: p.x, y: portal.y + up, z: p.z })));
+    const probes = await rt.body.blocks(cells.flatMap((c) => [{ ...c, y: c.y - 1 }, c, { ...c, y: c.y + 1 }]));
+    const safe = cells.filter((_, i) => {
+      const [below, feet, head] = probes.slice(i * 3, i * 3 + 3);
+      return below && !below.air && feet?.air && head?.air;
+    });
+    for (const spot of safe) {
+      if (!(await inside())) break;
+      await rt.body.pathTo(spot, { reachRadius: 0.3, timeoutSeconds: 10, allowDig: false, allowPillar: false }).catch(() => undefined);
+      await waitNavigation(rt, ctx, 12_000).catch(() => undefined);
+    }
+    if (await inside()) {
+      ctx.log("no safe step out of the portal: it cannot be used again from here");
+      return false;
+    }
+    // The portal stays shut for a while after it was used, and standing in it restarts the wait.
+    ctx.progress("waiting next to the portal: it was just used");
+    await ctx.sleep(16_000);
+  }
+  for (let i = 0; i < 12 && !(await inside()); i++) {
+    await rt.body.lookAt(centerOf(portal));
+    await rt.body.setInput({ forward: true });
+    await ctx.sleep(i === 0 ? 300 : 150);
+    await rt.body.stopMoving();
+    await ctx.sleep(250);
+  }
   return waitFor(ctx, async () => (await rt.body.self().catch(() => undefined))?.dimension === to, 20_000, 500);
 }
 
@@ -80,6 +119,13 @@ async function buildPortal(rt: AgentRuntime, ctx: JobContext): Promise<Pos> {
 
 export async function netherTrip(rt: AgentRuntime, ctx: JobContext, opts: NetherOptions = {}): Promise<string> {
   const self = await rt.body.self();
+  if (self.dimension === NETHER) {
+    // Already over there: only the way home is left.
+    const portal = await findPortal(rt, 4);
+    if (!portal) throw new JobFailure(`in the Nether @ ${fmtPos(self)} with no portal within 64 blocks`);
+    if (!(await goThrough(rt, ctx, portal, OVERWORLD))) throw new JobFailure(`stood in the portal @ ${fmtPos(portal)} but did not get back`);
+    return `came back from the Nether through the portal @ ${fmtPos(portal)}`;
+  }
   if (self.dimension !== OVERWORLD) throw new JobFailure("start the trip from the overworld");
   if (self.health < 16) throw new JobFailure(`health ${self.health}/20 is too low for the Nether: eat and heal first`);
   const before = await rt.body.itemCounts();
@@ -103,9 +149,12 @@ export async function netherTrip(rt: AgentRuntime, ctx: JobContext, opts: Nether
       await collect(rt, ctx, {
         blocks,
         count: opts.count ?? 16,
-        radius: 32,
+        radius: 24,
         maxSeconds: Math.min(opts.maxSeconds ?? 240, 600),
         minHealth: 12,
+        // Up a pillar or down a drop there is often no way back to the portal: stay about its level.
+        pillar: false,
+        maxRise: 3,
       }),
     );
   } catch (err) {
