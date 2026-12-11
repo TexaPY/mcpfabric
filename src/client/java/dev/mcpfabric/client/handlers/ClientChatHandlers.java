@@ -5,8 +5,11 @@ import dev.mcpfabric.bridge.RpcException;
 import dev.mcpfabric.bridge.RpcRouter;
 import dev.mcpfabric.client.AiControl;
 import dev.mcpfabric.client.ClientMc;
+import dev.mcpfabric.handlers.support.ChatSplit;
 import dev.mcpfabric.handlers.support.Gates;
 import net.minecraft.client.player.LocalPlayer;
+
+import java.util.List;
 
 /**
  * Client-side {@code chat.send}: speak as the local player (a leading '/' runs a command), and
@@ -14,6 +17,7 @@ import net.minecraft.client.player.LocalPlayer;
  */
 public final class ClientChatHandlers {
 	private static final int MAX_LOCAL_MESSAGE = 512;
+	private static final int MAX_CHAT_PARTS = 4;
 
 	private ClientChatHandlers() {}
 
@@ -22,16 +26,25 @@ public final class ClientChatHandlers {
 			LocalPlayer p = ClientMc.player();
 			String message = ctx.getString("message");
 			boolean isCommand = message.startsWith("/");
+			int parts = 1;
 			if (isCommand) {
 				// Runs with the player's permissions, which in single player with cheats is operator level.
 				Gates.commands();
+				if (message.length() - 1 > ChatSplit.MAX) {
+					throw RpcException.badRequest("command is longer than " + ChatSplit.MAX + " characters");
+				}
 				p.connection.sendCommand(message.substring(1));
 			} else {
-				p.connection.sendChat(message);
+				// Over 256 characters the server drops the connection, so send it as several lines.
+				List<String> lines = ChatSplit.split(message, MAX_CHAT_PARTS);
+				if (lines.isEmpty()) throw RpcException.badRequest("message is empty");
+				for (String line : lines) p.connection.sendChat(line);
+				parts = lines.size();
 			}
 			JsonObject o = new JsonObject();
 			o.addProperty("sent", true);
 			o.addProperty("asCommand", isCommand);
+			if (parts > 1) o.addProperty("parts", parts);
 			return o;
 		}));
 

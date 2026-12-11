@@ -261,12 +261,14 @@ export class FakeWorld implements Bridge {
         return { ok: true };
       }
       case "control.setInput": {
-        // Walking backwards from the nearest mob.
+        // Walking backwards from the nearest mob, or forwards to it (the bot faces its target);
+        // never closer than 1.5 blocks. Strafing is not modelled.
         const mob = [...this.mobs].sort((a1, b1) => Math.hypot(a1.x - p.x, a1.z - p.z) - Math.hypot(b1.x - p.x, b1.z - p.z))[0];
-        if (a.back && mob) {
+        if (mob && (a.back || a.forward)) {
           const h = Math.hypot(p.x - mob.x, p.z - mob.z) || 1;
-          p.x += (p.x - mob.x) / h;
-          p.z += (p.z - mob.z) / h;
+          const step = a.back ? 1 : -Math.min(1, Math.max(0, h - 1.5));
+          p.x += ((p.x - mob.x) / h) * step;
+          p.z += ((p.z - mob.z) / h) * step;
         }
         return "ok";
       }
