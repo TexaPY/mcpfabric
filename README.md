@@ -390,7 +390,7 @@ claude --dangerously-load-development-channels server:mcpfabric
 `goal_add`, `goal_update`, `goal_list`, `plan_craft`, `get_recipes`, `explore_next`,
 jobs `travel_to` / `explore` / `collect_blocks` / `craft_item` (crafting and smelting) / `fight_mobs` / `follow_entity` /
 `sleep_in_bed` / `eat_food` / `equip_armor` / `stand_guard` / `recover_items` (after dying) / `give_items` (to a player) / `fly_to` (elytra) / `idle_guard` / `store_items` / `fetch_item` / `tend_farm` /
-`breed_animals` / `mine_tunnel`, or several in a row with `do_steps`, with `job_status` / `job_cancel`,
+`breed_animals` / `mine_tunnel` / `branch_mine`, or several in a row with `do_steps`, with `job_status` / `job_cancel`,
 `listen_to_player` (be talked to from the game chat),
 `open_container` / `container_transfer` / `close_container`, building from a plan:
 `build_plan`, `build_verify`, `build_structure`, `import_schematic` / `export_schematic` (WorldEdit `.schem` files up to 64×64×64, in `~/.mcpfabric/schematics`); `open_dashboard` shows a live
