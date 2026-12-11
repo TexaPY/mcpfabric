@@ -308,6 +308,11 @@ export class Body {
     return this.bridge.call("inventory.selectHotbar", { slot });
   }
 
+  /** Throw the items of a player-inventory slot (0-8 hotbar, 9-35 main) the way the player faces. */
+  dropSlot(slot: number, wholeStack = true): Promise<unknown> {
+    return this.bridge.call("inventory.dropSlot", { slot, wholeStack });
+  }
+
   /** Swap two player-inventory slots (0-8 hotbar, 9-35 main). */
   swapSlots(slotA: number, slotB: number): Promise<unknown> {
     return this.bridge.call("inventory.swapSlots", { slotA, slotB });

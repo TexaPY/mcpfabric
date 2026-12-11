@@ -32,7 +32,7 @@ import { listen, type Hearing } from "./listen.js";
 import { formatMemory, MEMORY_KINDS, MEMORY_STATUSES, SentLedger, type Memory, type MemoryKind } from "./memory.js";
 import { mineTunnel } from "./mining.js";
 import { formatObserveReport } from "./observe.js";
-import { equipBest, fight, follow, recoverItems, sleepTillMorning, standGuard } from "./chores.js";
+import { equipBest, fight, follow, giveItems, recoverItems, sleepTillMorning, standGuard } from "./chores.js";
 import { parseSchematic, planToSchematic, readSchematicFile, schematicsDir, schematicToPlan, shownPath, writeSchematic, writeSchematicFile } from "./schematic.js";
 import { collectRecipes, formatPlan, plan } from "./planner.js";
 import type { AgentRuntime } from "./runtime.js";
@@ -967,6 +967,22 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     inputSchema: {},
     annotations: WRITE,
     job: async (rt) => ({ kind: "recover", summary: "dropped items", run: (ctx) => recoverItems(rt, ctx) }),
+  }),
+  jobTool({
+    name: "give_items",
+    title: "Hand items to a player (job)",
+    description:
+      "Background job: walk to the nearest player, face them and throw the named items at their feet, then step back so the player picks them up (not you). count limits how many in all.",
+    inputSchema: {
+      items: z.array(z.string()).min(1).max(36).describe('Item ids, e.g. ["iron_ingot","bread"].'),
+      count: z.number().int().min(1).max(2304).optional(),
+    },
+    annotations: WRITE,
+    job: async (rt, args) => ({
+      kind: "give",
+      summary: `${args.items.join(", ")} to the player`,
+      run: (ctx) => giveItems(rt, ctx, args.items, args.count),
+    }),
   }),
   jobTool({
     name: "store_items",

@@ -392,3 +392,48 @@ export async function standGuard(rt: AgentRuntime, ctx: JobContext, opts: { seco
   }
   return `guard duty over after ${fights} fight${fights === 1 ? "" : "s"}`;
 }
+
+
+/**
+ * Hand items to the nearest player: walk up to them, face them and throw the stacks at their feet,
+ * then step back so the drops are theirs to pick up (a job that walks over them would take them back).
+ * The view is turned a moment before each throw: the server throws along the last rotation it heard.
+ */
+export async function giveItems(rt: AgentRuntime, ctx: JobContext, items: string[], count?: number): Promise<string> {
+  const want = new Set(items.map(fullId));
+  const nearestPlayer = async () => (await rt.body.entities(48, ["player"])).sort((a, b) => a.distance - b.distance)[0];
+  let to = await nearestPlayer();
+  if (!to) throw new JobFailure("no player within 48m to give items to");
+  const inv = await rt.body.inventory();
+  const slots = [...inv.hotbar, ...inv.main].filter((it) => want.has(it.id));
+  if (!slots.length) throw new JobFailure(`none of ${items.map(shortId).join(", ")} in the inventory`);
+  if (to.distance > 3) {
+    ctx.progress(`walking to the player (${fmtDistance(to.distance)})`);
+    await travel(rt, ctx, to, { reach: 2.5, sprint: true });
+    to = (await nearestPlayer()) ?? to;
+  }
+  const given: Record<string, number> = {};
+  let left = count ?? Infinity;
+  for (const it of slots) {
+    if (left <= 0) break;
+    ctx.checkpoint();
+    to = (await nearestPlayer()) ?? to;
+    await rt.body.lookAt({ x: to.x, y: to.y + 0.6, z: to.z });
+    await ctx.sleep(150);
+    if (it.count <= left) {
+      await rt.body.dropSlot(it.slot, true);
+      given[it.id] = (given[it.id] ?? 0) + it.count;
+      left -= it.count;
+    } else {
+      for (let i = 0; i < left; i++) await rt.body.dropSlot(it.slot, false);
+      given[it.id] = (given[it.id] ?? 0) + left;
+      left = 0;
+    }
+    await ctx.sleep(100);
+  }
+  // Back off: thrown items can be picked up again after two seconds, by whoever is nearest.
+  await rt.body.setInput({ back: true });
+  await ctx.sleep(700);
+  await rt.body.stopMoving();
+  return `gave ${fmtItems(given, 20)} to the player @ ${fmtPos(to)}`;
+}

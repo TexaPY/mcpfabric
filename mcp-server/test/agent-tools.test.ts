@@ -257,6 +257,16 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     assert.equal(world.worn.helmet?.id, "minecraft:iron_helmet", "dressed again");
     assert.ok(rt.memory.findAt("sp:test", { dim: "minecraft:overworld", x: 12, y: 64, z: 5 }, ["event"])?.tags.includes("death"));
   },
+  give_items: async ({ world, tool }) => {
+    world.give("minecraft:bread", 5, 0).give("minecraft:iron_ingot", 3, 1).give("minecraft:stone_pickaxe", 1, 2);
+    assert.match(await tool("give_items", { items: ["bread"], waitSeconds: 20 }), /\[failed\][\s\S]*no player within 48m/);
+    world.mobs.push({ uuid: "p-1", type: "minecraft:player", kind: "player", x: 2, y: 64, z: 1, health: 20 });
+    const out = await tool("give_items", { items: ["bread", "minecraft:iron_ingot"], count: 6, waitSeconds: 20 });
+    assert.match(out, /\[done\][\s\S]*gave bread×5 iron_ingot×1 to the player/);
+    assert.deepEqual(world.calls.filter((c) => c.startsWith("drop:")), ["drop:minecraft:breadx5", "drop:minecraft:iron_ingotx1"]);
+    assert.equal(world.count("minecraft:stone_pickaxe"), 1, "only what was named");
+    assert.match(await tool("give_items", { items: ["diamond"], waitSeconds: 20 }), /\[failed\][\s\S]*none of diamond/);
+  },
   store_items: async ({ world, tool }) => {
     world.give("minecraft:raw_iron", 4, 0).give("minecraft:stone_pickaxe", 1, 1).give("minecraft:bread", 3, 2).give("minecraft:string", 2, 20);
     world.give("minecraft:cobblestone", 64, 3).give("minecraft:cobblestone", 30, 4);
