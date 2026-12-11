@@ -54,6 +54,8 @@ export class FakeWorld implements Bridge {
   open: { type: string; pos?: P; grid?: { result: { id: string; count: number } | null }; trader?: string; selected?: number } | null = null;
   /** Other players: the server knows them by name; the client sees them as entities. */
   players: { name: string; x: number; y: number; z: number; health: number; food: number; dimension: string; dead?: boolean; lastDeath?: P & { dimension: string } }[] = [];
+  /** Answer world.getBlock with block light (off: the method is unknown, like on a remote server). */
+  lights = false;
   /** What the player said in chat. */
   said: string[] = [];
   /** Villagers' trades by uuid. */
@@ -395,6 +397,12 @@ export class FakeWorld implements Bridge {
           }
         } else if (id && /chest|barrel/.test(id)) this.open = { type: "minecraft:generic_9x3", pos: a as P };
         return { result: "SUCCESS" };
+      }
+      case "world.getBlock": {
+        if (!this.lights) throw new BridgeError({ code: "unknown_method", message: "world.getBlock" });
+        // Light: a torch lights its surroundings, everything else is dark.
+        const near = [...this.blocks].some(([k, id]) => /torch$/.test(id) && Math.hypot(...k.split(",").map(Number).map((v, i) => v - [a.x, a.y, a.z][i]!)) <= 6);
+        return { x: a.x, y: a.y, z: a.z, id: this.blockAt(a as P) ?? "minecraft:air", blockLight: near ? 10 : 0 };
       }
       case "players.get": {
         const o = this.players.find((x) => x.name === a.player);

@@ -388,6 +388,12 @@ export class Body {
     return this.bridge.call("players.get", { player: name });
   }
 
+  /** Block light at a position, as the server sees it (needs the integrated or a dedicated server). */
+  async blockLight(p: Pos, dimension?: string): Promise<number> {
+    const r = await this.bridge.call<{ blockLight?: number }>("world.getBlock", { x: p.x, y: p.y, z: p.z, ...(dimension ? { dimension } : {}) });
+    return r.blockLight ?? 0;
+  }
+
   /** Say something in chat as this player. */
   say(message: string): Promise<unknown> {
     return this.bridge.call("chat.send", { message });

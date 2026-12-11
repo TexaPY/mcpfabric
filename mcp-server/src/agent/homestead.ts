@@ -655,3 +655,77 @@ export async function mineTrips(rt: AgentRuntime, ctx: JobContext, opts: MineTri
   const mined = itemDelta(before, await rt.body.itemCounts());
   return `${lines.join("\n")}${Object.keys(mined).length ? `\nstill carrying ${fmtItems(mined, 20)}` : ""}`;
 }
+
+// ----- lighting ---------------------------------------------------------------------------------
+
+const PLANT = /:(short_grass|tall_grass|fern|large_fern|dandelion|poppy|\w+_tulip|azure_bluet|oxeye_daisy|cornflower|allium|blue_orchid|lily_of_the_valley|snow|dead_bush)$/;
+
+/** Monsters spawn where block light is 0; a torch every this many blocks keeps a base lit. */
+const LIGHT_STEP = 7;
+
+/**
+ * Light the base up: on a grid around the remembered home, every walkable spot that is dark gets a
+ * torch (torches are crafted from coal and sticks when the bag runs out). Monsters then do not
+ * spawn between the walls and the fields at night.
+ */
+export async function lightBase(rt: AgentRuntime, ctx: JobContext, opts: { radius?: number } = {}): Promise<string> {
+  const radius = opts.radius ?? 16;
+  const self = await vitals(rt, ctx, 6);
+  const home = await findHome(rt, self, 300);
+  if (!home?.pos) throw new JobFailure("no remembered home or base to light up");
+  const c = home.pos;
+  const spots: Pos[] = [];
+  for (let dx = -radius; dx <= radius; dx += LIGHT_STEP)
+    for (let dz = -radius; dz <= radius; dz += LIGHT_STEP) if (Math.hypot(dx, dz) <= radius + 1) spots.push({ x: Math.floor(c.x) + dx, y: Math.floor(c.y), z: Math.floor(c.z) + dz });
+  const torches = async () => (await rt.body.itemCounts())["minecraft:torch"] ?? 0;
+  let placed = 0;
+  let lit = 0;
+  let blocked = 0;
+  for (const spot of spots) {
+    ctx.checkpoint();
+    // The ground there: the highest walkable cell within a few levels of the home's.
+    const column: Pos[] = [];
+    for (let y = spot.y + 8; y >= spot.y - 6; y--) column.push({ x: spot.x, y, z: spot.z });
+    const probes = await rt.body.blocks(column);
+    // Grass and flowers are no obstacle: a torch goes in their place.
+    const open = (b?: { air?: boolean; id?: string }) => !!b && (b.air === true || PLANT.test(b.id ?? ""));
+    let feet: Pos | undefined;
+    for (let i = 1; i < probes.length - 1; i++) {
+      const [head, at, below] = [probes[i - 1], probes[i], probes[i + 1]];
+      if (open(head) && open(at) && below && !open(below) && !/water|lava|leaves|farmland|_slab|_stairs|fence|wall|glass/.test(below.id ?? "")) {
+        feet = column[i];
+        break;
+      }
+    }
+    if (!feet) {
+      blocked++;
+      ctx.log(`no ground to stand a torch on near ${fmtPos(spot)} (water, a roof or a cliff)`);
+      continue;
+    }
+    if ((await rt.body.blockLight(feet).catch(() => 15)) >= 8) {
+      lit++;
+      continue;
+    }
+    if ((await torches()) === 0) {
+      await craft(rt, ctx, { item: "torch", count: 8 }).catch((err: unknown) => {
+        if (!(err instanceof JobFailure)) throw err;
+      });
+      if ((await torches()) === 0) break;
+    }
+    ctx.progress(`torch @ ${fmtPos(feet)} (${placed} so far)`);
+    if (!(await approach(rt, ctx, feet))) {
+      blocked++;
+      ctx.log(`could not walk to ${fmtPos(feet)}`);
+      continue;
+    }
+    await holdItem(rt, "minecraft:torch");
+    const r = await rt.body.placeAt(feet, "minecraft:torch").catch(() => undefined);
+    if (r && /success|consume/i.test(r.result)) placed++;
+    else {
+      blocked++;
+      ctx.log(`the torch @ ${fmtPos(feet)} did not go in: ${r?.result ?? "error"}`);
+    }
+  }
+  if (placed === 0 && (await torches()) === 0 && lit < spots.length) throw new JobFailure("no torches, and none could be made (coal or charcoal, and sticks)");
+  return `placed ${placed} torch${placed === 1 ? "" : "es"} around ${home.title}; ${lit} spot${lit === 1 ? " was" : "s were"} lit already${blocked ? `, ${blocked} had no place for one` : ""}`;
+}

@@ -393,6 +393,17 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     assert.deepEqual(ids("4,64,1"), ["minecraft:diamond", "minecraft:raw_iron"], "the empty barrel became the ores box");
     assert.match(await tool("sort_chests", { waitSeconds: 30 }), /already sorted: ores @ 4 64 1; wood @ 2 64 1; wood @ 2 64 3/);
   },
+  light_base: async ({ world, tool }) => {
+    assert.match(await tool("light_base", { waitSeconds: 20 }), /\[failed\][\s\S]*no remembered home/);
+    await tool("remember", { kind: "place", title: "Home", tags: ["home"], x: 0, y: 64, z: 0 });
+    world.give("minecraft:torch", 20, 4);
+    world.lights = true;
+    const out = await tool("light_base", { radius: 8, waitSeconds: 50 });
+    assert.match(out, /\[done\][\s\S]*placed \d+ torches around Home/);
+    const torches = [...world.blocks.values()].filter((id) => id === "minecraft:torch").length;
+    assert.ok(torches >= 3, `${torches} torches`);
+    assert.match(await tool("light_base", { radius: 8, waitSeconds: 50 }), /placed 0 torches around Home; \d+ spots were lit already/);
+  },
   mine_trips: async ({ world, rt, tool }) => {
     assert.match(await tool("mine_trips", { waitSeconds: 20 }), /\[failed\][\s\S]*no remembered home/);
     await tool("remember", { kind: "place", title: "Home", tags: ["base"], x: 0, y: 64, z: 0 });

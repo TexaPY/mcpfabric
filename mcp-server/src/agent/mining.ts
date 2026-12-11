@@ -6,7 +6,7 @@ import type { BlockProbe } from "./body.js";
 import { distance, fmtItems, fmtPos, shortId, type Pos } from "./format.js";
 import { JobFailure, type JobContext } from "./jobs.js";
 import type { AgentRuntime } from "./runtime.js";
-import { centerOf, craft, eyeOf, holdItem, isNotFound, itemDelta, pickUpDrops, REACH, totalItems, travel, waitNavigation } from "./skills.js";
+import { centerOf, craft, eyeOf, holdItem, isNotFound, itemDelta, makeTool, pickUpDrops, REACH, totalItems, travel, waitNavigation } from "./skills.js";
 import { Guard, readyTools, vitals, waitFor } from "./survival.js";
 
 const DIRECTIONS = { north: { x: 0, z: -1 }, east: { x: 1, z: 0 }, south: { x: 0, z: 1 }, west: { x: -1, z: 0 } } as const;
@@ -232,7 +232,8 @@ async function dig(rt: AgentRuntime, ctx: JobContext, b: BlockProbe, guard: Guar
   if (b.requiresTool && b.canHarvest === false && ORE.test(b.id ?? "")) return false;
   const inv = await rt.body.inventory();
   if (b.requiresTool && b.canHarvest === false && !inv.hotbar.some((i) => /_pickaxe$/.test(i.id))) {
-    throw new JobFailure("no pickaxe left in the hotbar");
+    if (!(await makeTool(rt, ctx, "pickaxe"))) throw new JobFailure("no pickaxe left in the hotbar, and none could be made (cobblestone or iron, and sticks)");
+    b = (await rt.body.blocks([b], { tool: true }))[0] ?? b;
   }
   if (b.bestSlot !== undefined) {
     const tool = inv.hotbar.find((i) => i.slot === b.bestSlot);
@@ -241,10 +242,12 @@ async function dig(rt: AgentRuntime, ctx: JobContext, b: BlockProbe, guard: Guar
       await readyTools(rt);
       const { hotbar } = await rt.body.inventory();
       const spare = hotbar.find((i) => /_pickaxe$/.test(i.id) && (i.maxDamage ?? 0) - (i.damage ?? 0) > MIN_USES);
-      if (spare) {
-        await rt.body.selectHotbar(spare.slot);
-        b = { ...b, bestSlot: spare.slot };
-      } else throw new JobFailure(`the ${shortId(tool.id)} is about to break: make another one`);
+      const made = spare ? undefined : await makeTool(rt, ctx, "pickaxe");
+      const fresh = spare ?? (made ? (await rt.body.inventory()).hotbar.find((i) => i.id === made && (i.damage ?? 0) === 0) : undefined);
+      if (fresh) {
+        await rt.body.selectHotbar(fresh.slot);
+        b = { ...b, bestSlot: fresh.slot };
+      } else throw new JobFailure(`the ${shortId(tool.id)} is about to break, and no other one could be made`);
     }
     await rt.body.selectHotbar(b.bestSlot!);
   }

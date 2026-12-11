@@ -27,7 +27,7 @@ import { ACT, OVERWRITE, READ, STEER, WRITE, type ToolAnnotations } from "../too
 import { describe, facing, relative } from "./egocentric.js";
 import { formatGoalTree, GOAL_STATUSES, isOpen } from "./goals.js";
 import { formatJob, JobFailure, type JobContext } from "./jobs.js";
-import { breed, farm, fetchItem, mineTrips, sortChests, store } from "./homestead.js";
+import { breed, farm, fetchItem, lightBase, mineTrips, sortChests, store } from "./homestead.js";
 import { netherTrip } from "./nether.js";
 import { trade } from "./trade.js";
 import { listen, type Hearing } from "./listen.js";
@@ -1100,6 +1100,15 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     job: async (rt, args) => ({ kind: "sort", summary: `within ${args.radius}m`, run: (ctx) => sortChests(rt, ctx, { radius: args.radius }) }),
   }),
   jobTool({
+    name: "light_base",
+    title: "Light up the base (job)",
+    description:
+      "Background job: walk a grid around the remembered home (a spot every 7 blocks within radius) and put a torch on every dark one, so no monsters spawn around the house at night. Makes torches from coal and sticks when it runs out. Needs the integrated or a dedicated server (to read the light).",
+    inputSchema: { radius: z.number().int().min(4).max(32).optional().default(16) },
+    annotations: WRITE,
+    job: async (rt, args) => ({ kind: "light", summary: `within ${args.radius}m of home`, run: (ctx) => lightBase(rt, ctx, { radius: args.radius }) }),
+  }),
+  jobTool({
     name: "mine_trips",
     title: "Mining trips from home (job)",
     description:
@@ -1135,7 +1144,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     name: "nether_trip",
     title: "A short Nether trip (job)",
     description:
-      "Background job, risky: go through a portal within 64 blocks (or build one: 10 obsidian and 4 cobblestone, or 14 obsidian, and flint_and_steel), gather the blocks asked for near the portal on the other side, and come back through the same portal. Leaves early when health falls below 12; needs full health to start. Remembers both portals.",
+      "Background job, experimental and dangerous (in tests the player died twice: a portal that opened over lava, a mob that knocked it off): only when the user asks for it. Go through a portal within 64 blocks (or build one: 10 obsidian and 4 cobblestone, or 14 obsidian, and flint_and_steel), gather the blocks asked for near the portal on the other side, and come back through the same portal. Leaves early when health falls below 12; needs full health to start. Remembers both portals.",
     inputSchema: {
       collect: z.array(z.string()).max(6).optional().describe('Blocks to gather there; default ["nether_quartz_ore"].'),
       count: z.number().int().min(1).max(128).optional().default(16),
@@ -1285,7 +1294,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     name: "companion",
     title: "Play alongside a friend",
     description:
-      "Set up the companion (MCPFABRIC_OWNER and friends set it at start): the player plays alongside one friend, without a model in the loop. That friend's chat lines starting with your name (the listen prefixes) become jobs: come, follow, stop, go home, sleep, give/bring items (from the bag, the chests, or gathered), collect, go mining, sort the chests, store, farm, trade, nether, guard on/off, routine on/off; in Turkish too (\"claude bana 16 odun getir\"). Other players are never obeyed. guard: fight monsters near the friend, hand them food when hurt, keep close. routine: once a day at home tend the farm, breed animals, store. When the friend dies it fetches their drops and brings them back. Needs the world hosted by this player (LAN) or a server with the mod.",
+      "Set up the companion (MCPFABRIC_OWNER and friends set it at start): the player plays alongside one friend, without a model in the loop. That friend's chat lines starting with your name (the listen prefixes) become jobs: come, follow, stop, go home, sleep, give/bring items (from the bag, the chests, or gathered), collect, go mining, sort the chests, store, farm, trade, guard on/off, routine on/off; in Turkish too (\"claude bana 16 odun getir\"). Other players are never obeyed. guard: fight monsters near the friend, hand them food when hurt, keep close. routine: once a day at home tend the farm, breed animals, store. When the friend dies it fetches their drops and brings them back. Needs the world hosted by this player (LAN) or a server with the mod.",
     inputSchema: {
       on: z.boolean(),
       owner: z.string().max(40).optional().describe("The friend's player name."),

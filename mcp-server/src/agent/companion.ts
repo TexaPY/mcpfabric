@@ -18,10 +18,9 @@
 import { stripPrefix } from "../channel.js";
 import type { NearbyEntity, PlayerInfo } from "./body.js";
 import { DUSK, follow, giveItems, sleepTillMorning } from "./chores.js";
-import { distance, fmtPos, fullId, shortId, type Pos } from "./format.js";
-import { breed, farm, fetchItem, findHome, mineTrips, sortChests, store } from "./homestead.js";
+import { distance, fmtItems, fmtPos, fullId, shortId, type Pos } from "./format.js";
+import { breed, farm, fetchItem, findHome, lightBase, mineTrips, sortChests, store } from "./homestead.js";
 import { JobFailure, type Job, type JobContext } from "./jobs.js";
-import { netherTrip } from "./nether.js";
 import type { AgentRuntime } from "./runtime.js";
 import { collect, itemDelta, pickUpDrops, totalItems, travel } from "./skills.js";
 import { Guard, hostiles, isFood, NEUTRAL, waitFor } from "./survival.js";
@@ -99,7 +98,10 @@ export type Command =
   | { kind: "store" }
   | { kind: "farm" }
   | { kind: "trade"; want?: ItemWord }
-  | { kind: "nether" };
+  | { kind: "light" }
+  | { kind: "where" }
+  | { kind: "status" }
+  | { kind: "bag" };
 
 /** "16 odun", "bir deste taş", "odun" → count and the rest. */
 function countAndRest(text: string): { count?: number; rest: string } {
@@ -120,6 +122,9 @@ export function parseCommand(line: string): Command | undefined {
   const t = line.toLocaleLowerCase("tr-TR").replace(/[.!?,]+/g, " ").replace(/\s+/g, " ").trim();
   if (!t) return undefined;
   if (/^(yardım|komutlar|help|ne yapabilirsin)/.test(t)) return { kind: "help" };
+  if (/(nerede|neredesin|konumun|where are you)/.test(t)) return { kind: "where" };
+  if (/(çanta|envanter|neyin var|ne var sende|inventory|what do you have)/.test(t)) return { kind: "bag" };
+  if (/^(durum|nasılsın|naber|iyi misin|can\b|status|how are you)/.test(t)) return { kind: "status" };
   if (/(koruma\p{L}* (bırak|kapat|dur)|guard off|stop guarding)/u.test(t)) return { kind: "guard", on: false };
   if (/(beni koru|koru(ma)?\p{L}* (aç|başla)|^koru$|guard me|guard on|bodyguard)/u.test(t)) return { kind: "guard", on: true };
   if (/rutin\p{L}* (kapat|bırak|dur)|routine off/u.test(t)) return { kind: "routine", on: false };
@@ -132,7 +137,7 @@ export function parseCommand(line: string): Command | undefined {
   if (/(sandık\p{L}* düzenle|düzenle|sort( the)? chests|^sort$)/u.test(t)) return { kind: "sort" };
   if (/(sandığa koy|eşya\p{L}* (koy|yerleştir)|^store|put (it|things) away)/u.test(t)) return { kind: "store" };
   if (/(tarla|hasat|farm)/.test(t)) return { kind: "farm" };
-  if (/(nether|cehennem)/.test(t)) return { kind: "nether" };
+  if (/(meşale\p{L}* (koy|dik)|aydınlat|light (up )?the base|place torches)/u.test(t)) return { kind: "light" };
   if (/(madene|maden|mine|go mining)/.test(t)) return { kind: "mine" };
   const tr = /^(?:köylü\p{L}*\s+)?takas\p{L}*\s*(?:yap)?\s*(.*?)(?:\s+(?:için|al))?$/u.exec(t) ?? /^trade\s*(?:for\s+)?(.*)$/.exec(t);
   if (tr) return { kind: "trade", ...(tr[1] && itemWord(tr[1]) ? { want: itemWord(tr[1])! } : {}) };
@@ -155,7 +160,7 @@ export function parseCommand(line: string): Command | undefined {
 // ----- what it says -----------------------------------------------------------------------------
 
 const TR = {
-  help: "Şunları anlıyorum: gel, takip et, dur, eve dön, uyu, beni koru / korumayı bırak, bana 16 odun getir, 32 taş topla, madene git, sandıkları düzenle, eşyaları koy, tarla, takas, nether, rutin aç / kapat.",
+  help: "Şunları anlıyorum: gel, takip et, dur, eve dön, uyu, beni koru / korumayı bırak, bana 16 odun getir, 32 taş topla, madene git, sandıkları düzenle, eşyaları koy, tarla, meşale koy, takas, rutin aç / kapat, neredesin, durum, çantan.",
   unknown: "Bunu anlamadım. 'yardım' yazarsan ne yapabildiğimi söylerim.",
   busy: (what: string) => `Şu an başka bir iş yapıyorum (${what}). Önce 'dur' de.`,
   ok: "Tamam!",
@@ -176,18 +181,25 @@ const TR = {
   sort: "Sandıkları düzenliyorum.",
   store: "Eşyaları sandıklara koyuyorum.",
   farm: "Tarlaya bakıyorum.",
+  light: "Evin etrafına meşale koyuyorum.",
   trade: "Köylülere bakıyorum.",
-  nether: "Nether'a gidiyorum, çabuk dönerim.",
   death: "Eşyalarını almaya gidiyorum!",
   deathOtherWorld: "Başka bir boyutta öldün, oraya gelemiyorum.",
   feed: "Canın azalmış, al yemek!",
   done: (r: string) => `Bitti: ${r}`,
   failed: (r: string) => `Olmadı: ${r}`,
   noServer: "Seni göremiyorum: dünyayı benim açmam lazım (LAN).",
+  where: (at: string, away: string) => `Buradayım: ${at}${away}`,
+  away: (n: number) => ` (sana ${n} blok uzakta)`,
+  status: (hp: number, food: number, doing: string) => `Can ${hp}/20, tokluk ${food}/20. ${doing}`,
+  idle: "Şu an boştayım.",
+  doing: (what: string) => `Şu an: ${what}.`,
+  bag: (items: string) => `Çantamda: ${items}`,
+  emptyBag: "Çantam boş.",
 };
 type Lines = typeof TR;
 const EN: Lines = {
-  help: "I understand: come, follow, stop, go home, sleep, guard me / guard off, give me 16 oak_log, collect 32 stone, go mining, sort chests, store, farm, trade, nether, routine on / off.",
+  help: "I understand: come, follow, stop, go home, sleep, guard me / guard off, give me 16 oak_log, collect 32 stone, go mining, sort chests, store, farm, light the base, trade, routine on / off, where are you, status, inventory.",
   unknown: "I did not get that. Say 'help' to hear what I can do.",
   busy: (what) => `I am busy (${what}). Say 'stop' first.`,
   ok: "OK!",
@@ -208,14 +220,21 @@ const EN: Lines = {
   sort: "Sorting the chests.",
   store: "Putting things away.",
   farm: "Tending the farm.",
+  light: "Putting torches around the house.",
   trade: "Looking at the villagers' trades.",
-  nether: "Off to the Nether, back soon.",
   death: "Going to get your things!",
   deathOtherWorld: "You died in another dimension; I cannot follow there.",
   feed: "You are hurt, have some food!",
   done: (r) => `Done: ${r}`,
   failed: (r) => `That did not work: ${r}`,
   noServer: "I cannot see you: I need to host the world (LAN).",
+  where: (at, away) => `I am at ${at}${away}`,
+  away: (n) => ` (${n} blocks from you)`,
+  status: (hp, food, doing) => `Health ${hp}/20, food ${food}/20. ${doing}`,
+  idle: "Not doing anything right now.",
+  doing: (what) => `Busy with: ${what}.`,
+  bag: (items) => `In my bag: ${items}`,
+  emptyBag: "My bag is empty.",
 };
 
 // ----- the companion ----------------------------------------------------------------------------
@@ -378,6 +397,25 @@ export class Companion {
       case "help":
         await this.say(t.help);
         return "help";
+      case "where": {
+        const self = await this.rt.body.self();
+        const f = await this.rt.body.player(owner).catch(() => undefined);
+        const away = f && f.dimension === self.dimension ? t.away(Math.round(distance(self, f))) : "";
+        await this.say(t.where(`${fmtPos(self)}${self.dimension.endsWith("overworld") ? "" : ` (${shortId(self.dimension)})`}`, away));
+        return "where";
+      }
+      case "status": {
+        const self = await this.rt.body.self();
+        const job = this.rt.jobs.running();
+        await this.say(t.status(Math.round(self.health), self.food, job ? t.doing(job.summary) : t.idle));
+        return "status";
+      }
+      case "bag": {
+        const counts = await this.rt.body.itemCounts();
+        const top = Object.fromEntries(Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 10));
+        await this.say(Object.keys(top).length ? t.bag(fmtItems(top, 10)) : t.emptyBag);
+        return "bag";
+      }
       case "stop": {
         const job = await this.rt.jobs.cancel();
         await this.say(job ? t.stopped : t.nothingToStop);
@@ -429,14 +467,14 @@ export class Companion {
         });
       case "store":
         return this.begin("store", "the bag", t.store, (ctx) => store(this.rt, ctx, {}));
+      case "light":
+        return this.begin("light", "torches around home", t.light, (ctx) => lightBase(this.rt, ctx, { radius: 16 }));
       case "farm":
         return this.begin("farm", "the fields", t.farm, (ctx) => farm(this.rt, ctx, { radius: 24 }));
       case "trade":
         return this.begin("trade", cmd.want ? `for ${cmd.want.label}` : "look at the offers", t.trade, (ctx) =>
           trade(this.rt, ctx, cmd.want ? { want: cmd.want.fetch, times: 16 } : {}),
         );
-      case "nether":
-        return this.begin("nether", "a short trip", t.nether, (ctx) => netherTrip(this.rt, ctx, {}));
     }
   }
 

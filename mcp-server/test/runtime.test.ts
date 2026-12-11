@@ -426,9 +426,12 @@ test("the companion understands its friend's chat, in Turkish and English", asyn
   assert.equal(kind("madene git"), "mine");
   assert.equal(kind("sandıkları düzenle"), "sort");
   assert.equal(kind("tarlaya bak"), "farm");
-  assert.equal(kind("nether'a git"), "nether");
+  assert.equal(parseCommand("nether'a git"), undefined, "the Nether is not a chat errand");
   const tr = parseCommand("takas zümrüt için");
   assert.ok(tr?.kind === "trade" && tr.want?.fetch === "emerald");
   assert.equal(kind("takas"), "trade");
-  assert.equal(parseCommand("nasılsın"), undefined);
+  assert.equal(kind("nasılsın"), "status");
+  assert.equal(kind("neredesin"), "where");
+  assert.equal(kind("çantanda ne var"), "bag");
+  assert.equal(parseCommand("bir şarkı söyle"), undefined);
 });

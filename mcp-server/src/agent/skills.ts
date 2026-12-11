@@ -368,8 +368,29 @@ export interface CollectOptions {
   dig?: boolean;
   /** Stack blocks to climb up to targets; default: the walker's own default. */
   pillar?: boolean;
-  /** Only blocks at most this many levels above or below where the job started. */
+  /** Only blocks at most this many levels above where the job started (and below, unless maxDrop says). */
   maxRise?: number;
+  /** Only blocks at most this many levels below where the job started: 0 never mines under its own floor. */
+  maxDrop?: number;
+}
+
+/**
+ * Make a new tool of a kind from what the bag holds (iron, else stone, else wood: diamonds are
+ * never spent on their own). Returns its id, or undefined when nothing could be made.
+ */
+export async function makeTool(rt: AgentRuntime, ctx: JobContext, kind: "pickaxe" | "axe" | "shovel" | "sword"): Promise<string | undefined> {
+  for (const tier of ["iron", "stone", "wooden"]) {
+    const id = `minecraft:${tier}_${kind}`;
+    try {
+      await craft(rt, ctx, { item: id, count: 1 });
+      ctx.log(`made a new ${shortId(id)}`);
+      await readyTools(rt);
+      return id;
+    } catch (err) {
+      if (!(err instanceof JobFailure)) throw err;
+    }
+  }
+  return undefined;
 }
 
 /** Nothing is mined this close to a remembered home or base, and the walker does not dig there. */
@@ -438,6 +459,10 @@ export async function collect(rt: AgentRuntime, ctx: JobContext, opts: CollectOp
   const inBase = (b: Pos) => bases.some((h) => horizontalDistance(b, h) <= BASE_KEEP && Math.abs(b.y - h.y) <= BASE_KEEP);
   let spared = 0;
   let walkedOut = 0;
+  let madeTool = false;
+  const level = Math.floor(start.y);
+  const drop = opts.maxDrop ?? opts.maxRise;
+  const withinLevels = (b: Pos) => (opts.maxRise === undefined || b.y - level <= opts.maxRise) && (drop === undefined || level - b.y <= drop);
   while (broken < opts.count) {
     ctx.checkpoint();
     if (Date.now() > deadline) throw new JobFailure(await done("time limit reached"));
@@ -445,9 +470,7 @@ export async function collect(rt: AgentRuntime, ctx: JobContext, opts: CollectOp
     const self = await vitals(rt, ctx, minHealth);
     const eye = eyeOf(self);
     const { scan } = await rt.observe({ radius: Math.max(1, Math.ceil(radius / 16)), find: ids, findLimit: 64 });
-    const found = (scan.found ?? []).filter(
-      (b) => !skip.has(posKey(b)) && distance(b, self) <= radius && (opts.maxRise === undefined || Math.abs(b.y - start.y) <= opts.maxRise),
-    );
+    const found = (scan.found ?? []).filter((b) => !skip.has(posKey(b)) && distance(b, self) <= radius && withinLevels(b));
     const candidates = found.filter((b) => !inBase(b));
     if (found.length > candidates.length && spared === 0) {
       spared = found.length - candidates.length;
@@ -497,6 +520,11 @@ export async function collect(rt: AgentRuntime, ctx: JobContext, opts: CollectOp
       continue;
     }
     if (probe.canHarvest === false) {
+      // The pickaxe broke on the way: make another one and look again.
+      if (!madeTool && probe.requiresTool && (await makeTool(rt, ctx, "pickaxe"))) {
+        madeTool = true;
+        continue;
+      }
       throw new JobFailure(await done(`${shortId(probe.id)} drops nothing without the right tool, and no hotbar item can harvest it`));
     }
     if (probe.bestSlot !== undefined && probe.bestSlot !== self.selectedSlot) await rt.body.selectHotbar(probe.bestSlot);
