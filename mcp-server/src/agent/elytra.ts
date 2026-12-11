@@ -7,6 +7,7 @@ import type { InvItem, ScanResult, SelfState } from "./body.js";
 import { fmtPos, type Pos } from "./format.js";
 import { JobFailure, type JobContext } from "./jobs.js";
 import type { AgentRuntime } from "./runtime.js";
+import { travel } from "./skills.js";
 
 /** Player-inventory index of the chest armor slot (see swap_slots). */
 const CHEST_SLOT = 37;
@@ -73,6 +74,37 @@ async function blockedAbove(rt: AgentRuntime, at: Pos): Promise<string | undefin
   for (let dy = 2; dy <= 7; dy++) for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) cells.push({ x: bx + dx, y: by + dy, z: bz + dz });
   const solid = (await rt.body.blocks(cells)).find((b) => b.loaded && !b.air && (b.height ?? 1) > 0.2);
   return solid ? `${(solid.id ?? "a block").replace("minecraft:", "")} @ ${fmtPos(solid)}` : undefined;
+}
+
+/** Ground to stand on with open sky above, a few blocks around; undefined when there is none. */
+async function openGroundNear(rt: AgentRuntime, at: Pos): Promise<Pos | undefined> {
+  const bx = Math.floor(at.x), by = Math.floor(at.y), bz = Math.floor(at.z);
+  for (const r of [3, 6, 9]) {
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI) / 4;
+      const x = bx + Math.round(Math.cos(a) * r), z = bz + Math.round(Math.sin(a) * r);
+      const column: Pos[] = [];
+      for (let y = by - 3; y <= by + 10; y++) column.push({ x, y, z });
+      const probes = await rt.body.blocks(column);
+      const solid = (j: number) => !!probes[j]?.loaded && !probes[j]!.air && (probes[j]!.height ?? 1) > 0.2 && !/water|lava/.test(probes[j]!.id ?? "");
+      const free = (j: number) => !!probes[j]?.loaded && (probes[j]!.air || (probes[j]!.height ?? 1) === 0) && !/water|lava/.test(probes[j]!.id ?? "");
+      // The highest ground within a step or two of our feet with eight free cells above it.
+      for (let j = 5; j >= 0; j--) {
+        if (solid(j) && [1, 2, 3, 4, 5, 6, 7, 8].every((k) => free(j + k))) return { x, y: by - 3 + j + 1, z };
+      }
+    }
+  }
+  return undefined;
+}
+
+/** Height of the top solid block (or water surface) under the player, within 32 blocks. */
+async function groundBelow(rt: AgentRuntime, at: Pos): Promise<number | undefined> {
+  const x = Math.floor(at.x), z = Math.floor(at.z), top = Math.floor(at.y);
+  const cells: Pos[] = [];
+  for (let y = top; y > top - 32; y--) cells.push({ x, y, z });
+  const probes = await rt.body.blocks(cells);
+  const hit = probes.find((b) => b.loaded && !b.air && ((b.height ?? 1) > 0 || /water/.test(b.id ?? "")));
+  return hit ? hit.y + 1 : undefined;
 }
 
 async function itemSlot(rt: AgentRuntime, id: string): Promise<InvItem | undefined> {
@@ -142,7 +174,13 @@ export async function flyTo(rt: AgentRuntime, ctx: JobContext, target: Pos, opts
     if (self.health <= minHealth) throw new JobFailure(`health ${Math.round(self.health)}: rest before flying`);
     if (!self.fallFlying) {
       const blocked = await blockedAbove(rt, self);
-      if (blocked) throw new JobFailure(`no open sky to take off: ${blocked} above; move to open ground`);
+      if (blocked) {
+        const open = await openGroundNear(rt, self);
+        if (!open) throw new JobFailure(`no open sky to take off: ${blocked} above, and no open ground within 9 blocks`);
+        ctx.log(`${blocked} above: walking to open ground @ ${fmtPos(open)}`);
+        await travel(rt, ctx, open, { reach: 0.5, allowDig: false, allowPillar: false });
+        self = await rt.body.self();
+      }
       await takeOff();
     }
     ctx.log(`took off @ ${fmtPos(self)}`);
@@ -179,7 +217,9 @@ export async function flyTo(rt: AgentRuntime, ctx: JobContext, target: Pos, opts
       }
       const goal = landing ?? target;
       const dGoal = horizontal(self, goal);
-      const ground = landing?.y ?? highestAhead(heights, self, goal, 16);
+      let ground = landing?.y ?? highestAhead(heights, self, goal, 16);
+      // On the way down, measure the real ground under us: a chunk's height is only its centre's.
+      if (landing && dGoal < 48) ground = (await groundBelow(rt, self)) ?? ground;
       const above = self.y - ground;
       const yaw = yawTo(self, goal);
       const lowHealth = self.health <= minHealth;
@@ -195,7 +235,8 @@ export async function flyTo(rt: AgentRuntime, ctx: JobContext, target: Pos, opts
         // Approach on a shallow slope (a steep dive ends in the ground at full speed), no rockets;
         // close to the ground the nose comes up to bleed speed, then it settles down gently.
         let pitch = Math.min(25, Math.max(8, (Math.atan2(above, Math.max(dGoal, 1)) * 180) / Math.PI));
-        if (above < 12) pitch = speed > 0.6 ? -15 : 12;
+        // Flare: nose up to lose speed before the ground, then settle.
+        if (above < 12) pitch = speed > 0.45 ? -25 : 15;
         await rt.body.look({ yaw, pitch });
         continue;
       }
