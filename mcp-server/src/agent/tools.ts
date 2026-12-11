@@ -30,7 +30,7 @@ import { formatJob, JobFailure, type JobContext } from "./jobs.js";
 import { breed, farm, fetchItem, store } from "./homestead.js";
 import { listen, type Hearing } from "./listen.js";
 import { formatMemory, MEMORY_KINDS, MEMORY_STATUSES, SentLedger, type Memory, type MemoryKind } from "./memory.js";
-import { mineTunnel } from "./mining.js";
+import { branchMine, mineTunnel } from "./mining.js";
 import { formatObserveReport } from "./observe.js";
 import { flyTo } from "./elytra.js";
 import { equipBest, fight, follow, giveItems, recoverItems, sleepTillMorning, standGuard } from "./chores.js";
@@ -968,6 +968,26 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     inputSchema: {},
     annotations: WRITE,
     job: async (rt) => ({ kind: "recover", summary: "dropped items", run: (ctx) => recoverItems(rt, ctx) }),
+  }),
+  jobTool({
+    name: "branch_mine",
+    title: "Branch-mine for ores (job)",
+    description:
+      "Background job: dig a staircase down to a level (diamonds: around -59), a main tunnel and every few blocks a branch to the left and to the right, lit and walked back, mining the ores in their walls; then walk back up. Stops when the inventory is full or the pickaxe is about to break.",
+    inputSchema: {
+      y: z.number().int().min(-64).max(320).optional().describe("Level of the tunnels; default: where you stand."),
+      direction: z.enum(["north", "east", "south", "west"]).optional().describe("Of the main tunnel; default: where you look."),
+      branches: z.number().int().min(1).max(30).optional().default(6).describe("Pairs of side branches."),
+      branchLength: z.number().int().min(2).max(64).optional().default(12),
+      spacing: z.number().int().min(2).max(8).optional().default(3),
+      maxSeconds: z.number().int().min(60).max(3600).optional().default(1500),
+    },
+    annotations: WRITE,
+    job: async (rt, args) => ({
+      kind: "mine",
+      summary: `branches${args.y !== undefined ? ` at level ${args.y}` : ""}`,
+      run: (ctx) => branchMine(rt, ctx, args),
+    }),
   }),
   jobTool({
     name: "fly_to",

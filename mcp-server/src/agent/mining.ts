@@ -310,3 +310,70 @@ async function takeOres(rt: AgentRuntime, ctx: JobContext, at: Pos, guard: Guard
     await pickUpDrops(rt, ctx, mined, carried, { maxWalks: 8, dig: true });
   }
 }
+
+export interface BranchOptions {
+  /** Level of the tunnels; diamonds are most common around -59. */
+  y?: number;
+  direction?: Direction;
+  /** How many pairs of side branches. */
+  branches?: number;
+  /** Length of each side branch. */
+  branchLength?: number;
+  /** Blocks of main tunnel between two pairs: 3 leaves two solid blocks, and every ore shows in a wall. */
+  spacing?: number;
+  maxSeconds?: number;
+}
+
+/**
+ * Branch mining: a staircase down to the level, a main tunnel, and every few blocks a branch to the
+ * left and one to the right, each walked back; then back up to the start. Built from mine_tunnel, so
+ * it lights the tunnels, mines the ores in their walls and stops when the inventory is full or the
+ * pickaxe is about to break.
+ */
+export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: BranchOptions = {}): Promise<string> {
+  const start = await vitals(rt, ctx, 10);
+  const deadline = Date.now() + (opts.maxSeconds ?? 1500) * 1000;
+  const before = await rt.body.itemCounts();
+  const main = opts.direction ?? nearestDirection(start.yaw);
+  const i = ORDER.indexOf(main);
+  const left = ORDER[(i + 3) % 4]!;
+  const right = ORDER[(i + 1) % 4]!;
+  const spacing = opts.spacing ?? 3;
+  const branchLength = opts.branchLength ?? 12;
+  const branches = opts.branches ?? 6;
+  const left_ = (s: number) => Math.max(30, Math.floor((deadline - Date.now()) / 1000) - s);
+  const stopped = (result: string) => !result.startsWith("done");
+  let why = "done";
+  let pairs = 0;
+  // Down to the level and the first stretch of the main tunnel; stay there.
+  let r = await mineTunnel(rt, ctx, { y: opts.y, direction: main, length: spacing, comeBack: false, maxSeconds: left_(60) });
+  ctx.log(`main: ${r.split(";")[0]}`);
+  if (stopped(r)) why = r.split(":")[0]!;
+  for (; pairs < branches && why === "done"; pairs++) {
+    if (Date.now() > deadline - 60_000) {
+      why = "time limit reached";
+      break;
+    }
+    // Back to this very junction after each branch: a few blocks off, the main tunnel would wander.
+    const junction = feetOf(await rt.body.self());
+    for (const side of [left, right]) {
+      r = await mineTunnel(rt, ctx, { direction: side, length: branchLength, comeBack: false, maxSeconds: left_(30) });
+      ctx.log(`branch ${pairs + 1} ${side}: ${r.split(";")[0]}`);
+      await travel(rt, ctx, junction, { reach: 0.5, allowDig: false, allowPillar: false });
+      if (stopped(r)) {
+        why = r.split(":")[0]!;
+        break;
+      }
+    }
+    if (why !== "done") break;
+    r = await mineTunnel(rt, ctx, { direction: main, length: spacing, comeBack: false, maxSeconds: left_(30) });
+    if (stopped(r)) why = r.split(":")[0]!;
+  }
+  ctx.progress("walking back to the start");
+  await travel(rt, ctx, { x: Math.floor(start.x), y: Math.floor(start.y), z: Math.floor(start.z) }, { reach: 2 }).catch((err: unknown) => {
+    if (!(err instanceof JobFailure)) throw err;
+    ctx.log(`could not walk back: ${err.message}`);
+  });
+  const gained = itemDelta(before, await rt.body.itemCounts());
+  return `${why}: ${pairs} pair${pairs === 1 ? "" : "s"} of ${branchLength}m branches every ${spacing} blocks, going ${main}; inventory +${fmtItems(gained, 30) || "nothing"}`;
+}

@@ -341,6 +341,18 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     assert.equal(world.blocks.get("0,64,8"), "minecraft:stone", "the block next to the lava stays shut");
     assert.ok([...world.blocks.values()].includes("minecraft:torch"), "lit");
   },
+  branch_mine: async ({ world, tool }) => {
+    world.give("minecraft:stone_pickaxe", 1, 0).give("minecraft:torch", 8, 1).give("minecraft:cobblestone", 16, 2);
+    for (let x = -4; x <= 4; x++) for (let z = 1; z <= 9; z++) for (const y of [64, 65]) world.set({ x, y, z }, "minecraft:stone");
+    world.set({ x: 2, y: 64, z: 2 }, "minecraft:coal_ore");
+    const out = await tool("branch_mine", { direction: "south", branches: 2, branchLength: 3, spacing: 3, waitSeconds: 50 });
+    assert.match(out, /\[done\][\s\S]*done: 2 pairs of 3m branches every 3 blocks, going south/);
+    assert.match(out, /branch 1 east: done: 3m of tunnel/);
+    assert.match(out, /branch 2 west: done: 3m of tunnel/);
+    assert.equal(world.count("minecraft:coal"), 1, "the ore in the wall of a branch");
+    assert.notEqual(world.blocks.get("-3,64,3"), "minecraft:stone", "a branch to the west");
+    assert.notEqual(world.blocks.get("3,64,6"), "minecraft:stone", "and one to the east further on");
+  },
   listen_to_player: async ({ world, rt, session, tool }) => {
     let id = 0;
     const chat = (text: string, data: Record<string, unknown> = {}) => world.events.push({ id: ++id, type: "chat", data: { text, self: true, kind: "chat", ...data } });
