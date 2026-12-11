@@ -202,6 +202,22 @@ export const AGENT_TOOLS: AgentToolDef[] = [
       if (job) lines.push(job.owner === undefined || job.owner === session.id ? formatJob(job) : "job: another MCP session is running one");
       const skills = rt.scripts ? briefSkills(rt.skills.list(world)) : undefined;
       if (skills) lines.push(skills);
+      // Lessons: what went wrong lately, so the same mistake is not made twice.
+      const failed = rt.memory
+        .recall(world, { kinds: ["event"], tags: ["failed"], limit: 20 })
+        .map((s) => s.memory)
+        .sort((a, b) => b.updatedAt - a.updatedAt);
+      const seen = new Set<string>();
+      const lessons = failed.filter((m) => {
+        const why = (m.body || m.title).replace(/[-\d]+ [-\d]+ [-\d]+/g, "#").slice(0, 60);
+        if (seen.has(why)) return false;
+        seen.add(why);
+        return true;
+      }).slice(0, 5);
+      if (lessons.length > 0) {
+        lines.push("lately went wrong (avoid repeating):");
+        for (const m of lessons) lines.push(`  ${m.title.replace(/^\[[^\]]*\] /, "").slice(0, 60)}: ${(m.body || "").split("\n")[0]!.slice(0, 140)}`);
+      }
       const nearby = rt.memory.recall(world, { near: at, radius: 160, limit: 8, kinds: ["place", "container", "note", "skill"] });
       if (nearby.length > 0) {
         lines.push("nearby memory:");

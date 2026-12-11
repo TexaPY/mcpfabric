@@ -56,6 +56,10 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     assert.match(brief, /^# brief · world sp:test · memory 0 entries · map 0 chunks/);
     assert.match(brief, /inventory: oak_log×3/);
     assert.match(brief, /goal: #1 Build a hut/);
+    assert.doesNotMatch(brief, /lately went wrong/);
+    // A failed job is a lesson for the next brief.
+    assert.match(await tool("collect_blocks", { blocks: ["diamond_ore"], count: 1, dig: false, radius: 8, waitSeconds: 20 }), /\[failed\]/);
+    assert.match(await tool("agent_brief"), /lately went wrong \(avoid repeating\):\n  collect failed: [^\n]*diamond_ore/);
     assert.match(brief, /map: nothing mapped here yet/);
   },
   observe: async ({ world, rt, tool }) => {
