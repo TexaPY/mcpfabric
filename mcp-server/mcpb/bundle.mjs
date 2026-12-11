@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 const stage = join(root, ".mcpb-stage");
-const out = join(root, "dist-mcpb", `mcpfabric-${pkg.version}.mcpb`);
+const out = join(root, "dist-mcpb", `mcp-companion-${pkg.version}.mcpb`);
 const npm = process.platform === "win32" ? "npm.cmd" : "npm";
 const npx = process.platform === "win32" ? "npx.cmd" : "npx";
 // npm and npx are .cmd scripts on Windows, which only run through a shell.

@@ -117,4 +117,4 @@ jobs:
             gh release view "$TAG" >/dev/null 2>&1 && break
             sleep 20
           done
-          gh release upload "$TAG" "dist-mcpb/mcpfabric-$VERSION.mcpb" --clobber
+          gh release upload "$TAG" "dist-mcpb/mcp-companion-$VERSION.mcpb" --clobber

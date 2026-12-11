@@ -1,37 +1,86 @@
 {
   "manifest_version": "0.3",
-  "name": "mcpfabric",
-  "display_name": "MCP Fabric (Minecraft)",
+  "name": "mcp-companion",
+  "display_name": "MCP Companion (Minecraft)",
   "version": "0.0.0",
-  "description": "Let Claude see and play Minecraft: Java Edition through the mcpfabric mod (Fabric and NeoForge, 1.21.1 to 26.3).",
-  "long_description": "Install the mcpfabric mod (https://modrinth.com/mod/mcpfabric) and start Minecraft. The extension finds the running game on its own; set the token only if you turned writeDiscoveryFile off in config/mcpfabric.config.json. The mod's enable* flags decide what the AI may do.",
+  "description": "An AI friend that plays Minecraft: Java Edition with you. Give it errands in the game chat. Needs the MCP Companion mod (Fabric, 1.21.1 to 26.4).",
+  "long_description": "Install the MCP Companion mod (https://modrinth.com/mod/mcp-companion) in the Minecraft that Claude plays, start the game, and write your own player name below. Then write in the game chat, for example \"claude yardım\" or \"claude help\", and the bot answers and runs your errands: fetch items, gather, mine, fish, build a house, guard you. The extension finds the running game on its own; set the token only if you turned writeDiscoveryFile off. Fork of MCP Fabric by denfry (MIT).",
   "author": {
-    "name": "denfry",
-    "url": "https://github.com/denfry"
+    "name": "TexaPY",
+    "url": "https://github.com/TexaPY"
   },
-  "homepage": "https://modrinth.com/mod/mcpfabric",
+  "homepage": "https://modrinth.com/mod/mcp-companion",
   "repository": {
     "type": "git",
-    "url": "https://github.com/denfry/mcpfabric"
+    "url": "https://github.com/TexaPY/mcpfabric"
   },
-  "support": "https://github.com/denfry/mcpfabric/issues",
+  "support": "https://github.com/TexaPY/mcpfabric/issues",
   "icon": "icon.png",
   "license": "MIT",
-  "keywords": ["minecraft", "fabric", "neoforge", "game", "agent"],
+  "keywords": [
+    "minecraft",
+    "fabric",
+    "companion",
+    "game",
+    "agent"
+  ],
   "server": {
     "type": "node",
     "entry_point": "server/index.js",
     "mcp_config": {
       "command": "node",
-      "args": ["${__dirname}/server/index.js"],
+      "args": [
+        "${__dirname}/server/index.js"
+      ],
       "env": {
         "MCPFABRIC_TOKEN": "${user_config.token}",
         "MCPFABRIC_URL": "${user_config.url}",
-        "MCPFABRIC_TOOLSETS": "${user_config.toolsets}"
+        "MCPFABRIC_TOOLSETS": "${user_config.toolsets}",
+        "MCPFABRIC_OWNER": "${user_config.owner}",
+        "MCPFABRIC_LANG": "${user_config.language}",
+        "MCPFABRIC_BODYGUARD": "${user_config.bodyguard}",
+        "MCPFABRIC_ROUTINE": "${user_config.routine}",
+        "MCPFABRIC_IDLE_GUARD": "${user_config.night_home}",
+        "MCPFABRIC_NIGHT_HOME": "${user_config.night_home}"
       }
     }
   },
   "user_config": {
+    "owner": {
+      "type": "string",
+      "title": "Your Minecraft name",
+      "description": "The player whose chat commands the bot obeys. Leave empty to turn the chat companion off.",
+      "required": false,
+      "default": ""
+    },
+    "language": {
+      "type": "string",
+      "title": "Chat language (tr or en)",
+      "description": "Language of the bot's answers in the game chat: tr (Türkçe) or en (English).",
+      "required": false,
+      "default": "en"
+    },
+    "bodyguard": {
+      "type": "boolean",
+      "title": "Guard me",
+      "description": "Fight the mobs near you, follow you and throw you food when you are low.",
+      "required": false,
+      "default": false
+    },
+    "routine": {
+      "type": "boolean",
+      "title": "Daily routine",
+      "description": "Tend the farm, the animals and the chests at home every day.",
+      "required": false,
+      "default": false
+    },
+    "night_home": {
+      "type": "boolean",
+      "title": "Go home at night",
+      "description": "When idle at night with nobody near, walk home and sleep in its bed.",
+      "required": false,
+      "default": false
+    },
     "token": {
       "type": "string",
       "title": "Bridge token (optional)",
@@ -56,7 +105,11 @@
     }
   },
   "compatibility": {
-    "platforms": ["darwin", "win32", "linux"],
+    "platforms": [
+      "darwin",
+      "win32",
+      "linux"
+    ],
     "runtimes": {
       "node": ">=22.16.0"
     }

@@ -59,6 +59,22 @@ dedicated servers across Minecraft 1.21.1–1.21.11 and 26.1–26.4, on Fabric a
 > MCP Fabric can grant an AI operator-level control. Keep the bridge on `127.0.0.1`, keep
 > authentication enabled, and disable capability groups you do not need.
 
+## Install MCP Companion in two steps
+
+You need [Claude Desktop](https://claude.ai/download) and Minecraft: Java Edition with
+[Fabric](https://fabricmc.net/use/installer/) on the computer the bot plays from.
+
+1. **The mod:** put `mcpfabric-<version>.jar` and [Fabric API](https://modrinth.com/mod/fabric-api)
+   in that Minecraft's `mods` folder and start the game.
+2. **The Claude extension:** double-click `mcp-companion-<version>.mcpb` (or drag it onto Claude
+   Desktop → Settings → Extensions) and press Install. Write **your** Minecraft name in
+   "Your Minecraft name" and pick `tr` or `en`.
+
+Both files are on the [Modrinth page](https://modrinth.com/mod/mcp-companion) and in the
+[GitHub releases](https://github.com/TexaPY/mcpfabric/releases). Then ask Claude to join your world
+(open it to LAN, or a server), and give it errands in the game chat, starting with the bot's player name or `@ai`: `claude help`.
+The bot plays as its own Minecraft account, so it needs a second copy of the game.
+
 ## What this fork adds
 
 ### Companion: errands from the game chat
