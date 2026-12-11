@@ -115,7 +115,8 @@ export async function buildHouse(rt: AgentRuntime, ctx: JobContext): Promise<str
     const volume: Pos[] = [];
     for (let dy = 1; dy <= 4; dy++) for (let x = 0; x < 5; x++) for (let z = 0; z < 5; z++) volume.push({ x: o.x + x, y: o.y + dy, z: o.z + z });
     const floor: Pos[] = [];
-    for (let x = 0; x < 5; x++) for (let z = 0; z < 5; z++) floor.push({ x: o.x + x, y: o.y - 1, z: o.z + z });
+    // The floor layer takes the place of the ground's top: that has to be there.
+    for (let x = 0; x < 5; x++) for (let z = 0; z < 5; z++) floor.push({ x: o.x + x, y: o.y, z: o.z + z });
     const probes = await rt.body.blocks(volume);
     const under = await rt.body.blocks(floor);
     const inTheWay = probes.filter((b) => b && !b.air && !/short_grass|tall_grass|fern|flower|dandelion|poppy|snow/.test(b.id ?? "")).length;
