@@ -7,6 +7,8 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- Turkish translation. The in-game messages (pause and resume, approvals, recorder) now come from the
+  language files, so they can be translated like the key names. Fabric and NeoForge.
 - Minecraft 26.4 support. Fabric only; needs Fabric Loader 0.20.1 or newer.
 - New jobs around the base: `recover_items`, `store_items`, `fetch_item`, `tend_farm`, `breed_animals`,
   `mine_tunnel` and `stand_guard`.
