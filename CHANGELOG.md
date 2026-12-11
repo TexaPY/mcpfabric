@@ -7,6 +7,14 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- Companion: a named owner gives the bot errands in the game chat (Turkish or English): come, follow,
+  go home, sleep, fetch and give items, gather, mine, sort and store, smelt, make armor, fish, light
+  up the base, fence the home, build a house or an animal pen, find a village, trade, guard. It
+  fetches the owner's items after a death and can guard them or keep a daily routine.
+- New jobs: `sort_chests`, `mine_trips`, `trade_villager`, `light_base`, `smelt_ores`, `make_armor`,
+  `fish`, `fence_home`, `find_village`, `build_house`, `animal_pen`, and the experimental
+  `nether_trip`. `give_items` can target a named player.
+- Night-home: when idle at night with nobody near, the bot walks home and sleeps.
 - Turkish translation. The in-game messages (pause and resume, approvals, recorder) now come from the
   language files, so they can be translated like the key names. Fabric and NeoForge.
 - Minecraft 26.4 support. Fabric only; needs Fabric Loader 0.20.1 or newer.

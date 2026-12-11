@@ -27,6 +27,11 @@
 [Contributing](CONTRIBUTING.md)
 </div>
 
+> **This is a fork of [denfry/mcpfabric](https://github.com/denfry/mcpfabric)** (MIT, © 2026 dabinayo).
+> It adds Minecraft 26.4 support (Fabric), a Turkish translation, and a companion bot that plays
+> alongside you: you give it errands in the game chat and it runs them on its own.
+> See [What this fork adds](#what-this-fork-adds). All credit for the original mod goes to its authors.
+
 MCP Fabric is a local-first Minecraft mod and Model Context Protocol server that gives AI agents
 structured observation and controlled access to Minecraft. It works on both the client and
 dedicated servers across Minecraft 1.21.1–1.21.11 and 26.1–26.4, on Fabric and NeoForge (26.4: Fabric only).
@@ -53,6 +58,57 @@ dedicated servers across Minecraft 1.21.1–1.21.11 and 26.1–26.4, on Fabric a
 > [!CAUTION]
 > MCP Fabric can grant an AI operator-level control. Keep the bridge on `127.0.0.1`, keep
 > authentication enabled, and disable capability groups you do not need.
+
+## What this fork adds
+
+### Companion: errands from the game chat
+
+Set `MCPFABRIC_OWNER` to your player name and the bot listens to your chat lines that start with its
+own name (or `@ai`). It answers in Turkish or English (`MCPFABRIC_LANG=tr|en`) and only takes orders
+from its owner. Examples, in Turkish (English works too):
+
+| Chat | What the bot does |
+| --- | --- |
+| `claude yardım` | lists the commands it knows |
+| `claude gel` / `takip et` / `dur` | comes to you, follows you, stops |
+| `claude eve dön` / `uyu` | walks home, sleeps in its bed |
+| `claude bana 16 odun getir` | checks its bag, then the chests, else gathers it, and brings it to you |
+| `claude 32 taş topla` | gathers blocks (never digs within 12 blocks of home) |
+| `claude madene git` | goes mining and brings the ores back to the chests |
+| `claude sandıkları düzenle` / `eşyaları koy` | sorts the chests by kind, stores its loot |
+| `claude erit` | smelts raw iron, gold and copper into ingots |
+| `claude bana zırh yap` | crafts iron (or leather) armor for you; never spends diamonds |
+| `claude balık tut` | walks to the shore and fishes |
+| `claude meşale koy` | lights up dark spots around home so mobs do not spawn |
+| `claude çit çek` / `ağıl yap` | fences in the home, builds an animal pen and lures animals in |
+| `claude ev yap` | builds a small 5×5 wooden house on flat ground nearby |
+| `claude köy bul` | explores until it finds a village and remembers it |
+| `claude takas` | trades with villagers |
+| `claude beni koru` | fights the mobs around you and throws you food when you are low |
+| `claude burada bekle` | guards the spot you stand on |
+| `claude nasılsın` / `neredesin` / `çantanda ne var` | health, position, inventory |
+
+When you die it collects your items and brings them back to you. Off by default, turned on with
+environment variables: `MCPFABRIC_BODYGUARD=1` (guard you), `MCPFABRIC_ROUTINE=1` (tend the farm,
+the animals and the chests every day), `MCPFABRIC_NIGHT_HOME=1` (go home and sleep at night when
+nobody is around).
+
+### New agent tools
+
+`companion`, `sort_chests`, `mine_trips`, `trade_villager`, `light_base`, `smelt_ores`,
+`make_armor`, `fish`, `fence_home`, `find_village`, `build_house`, `animal_pen`, and `give_items`
+can hand items to a named player. `nether_trip` is experimental and can get the bot killed.
+
+### Smarter movement
+
+`jump` holds until the bot leaves the ground, travel digs a staircase up from deep caves or pillars
+up in open ones, a worn-out pickaxe is replaced by a crafted one, and gathering never breaks the
+blocks of a remembered base.
+
+### Minecraft 26.4 and Turkish
+
+Builds for Minecraft 26.4 (Fabric, Fabric Loader 0.20.1+), and the in-game messages come from
+language files with a full Turkish translation.
 
 ## How it works
 
@@ -523,4 +579,4 @@ version.
 
 ## License
 
-[MIT](LICENSE).
+[MIT](LICENSE). The original mod is by dabinayo ([denfry/mcpfabric](https://github.com/denfry/mcpfabric)); this fork keeps its license and copyright notice.
