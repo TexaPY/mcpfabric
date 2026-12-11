@@ -41,6 +41,7 @@ public final class LocalPlayerHandlers {
 			o.addProperty("xpProgress", p.experienceProgress);
 			o.addProperty("onGround", p.onGround());
 			o.addProperty("inWater", p.isInWater());
+			o.addProperty("fallFlying", p.isFallFlying());
 			o.addProperty("sprinting", p.isSprinting());
 			o.addProperty("sneaking", p.isShiftKeyDown());
 			o.addProperty("usingItem", p.isUsingItem());

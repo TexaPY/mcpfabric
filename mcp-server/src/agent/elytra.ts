@@ -1,0 +1,203 @@
+/**
+ * Elytra flight: take off from the ground, cruise high enough above the land ahead, glide down to
+ * a dry landing spot and put the chestplate back on. Learned the hard way: flying at a fixed height
+ * runs into mountains, and landing where the map says "here" can mean the middle of an ocean.
+ */
+import type { InvItem, ScanResult, SelfState } from "./body.js";
+import { distance, fmtPos, type Pos } from "./format.js";
+import { JobFailure, type JobContext } from "./jobs.js";
+import type { AgentRuntime } from "./runtime.js";
+
+/** Player-inventory index of the chest armor slot (see swap_slots). */
+const CHEST_SLOT = 37;
+/** Height kept above the highest ground seen around, while cruising. */
+const CLEARANCE = 28;
+const MIN_CRUISE = 96;
+const ROCKET_EVERY_MS = 1600;
+const TICK_MS = 250;
+
+export interface FlyOptions {
+  maxSeconds?: number;
+  /** Stop rockets and glide down when health falls to this. */
+  minHealth?: number;
+}
+
+const horizontal = (a: Pos, b: Pos) => Math.hypot(a.x - b.x, a.z - b.z);
+const yawTo = (from: Pos, to: Pos) => (Math.atan2(-(to.x - from.x), to.z - from.z) * 180) / Math.PI;
+
+/** Surface height of the chunks of a scan, by chunk key; missing where the surface is water. */
+function surface(scan: ScanResult): Map<string, number | undefined> {
+  const m = new Map<string, number | undefined>();
+  for (const c of scan.chunks) m.set(`${c.cx},${c.cz}`, c.y);
+  return m;
+}
+
+/** The highest ground seen within `ahead` blocks along the way (a missing chunk counts as high). */
+export function highestAhead(heights: Map<string, number | undefined>, from: Pos, to: Pos, ahead: number): number {
+  const d = horizontal(from, to);
+  const steps = Math.max(1, Math.ceil(Math.min(ahead, d) / 8));
+  let top = 64;
+  for (let i = 0; i <= steps; i++) {
+    const f = Math.min(1, (i * 8) / Math.max(d, 1));
+    const x = from.x + (to.x - from.x) * f;
+    const z = from.z + (to.z - from.z) * f;
+    const k = `${Math.floor(x) >> 4},${Math.floor(z) >> 4}`;
+    if (!heights.has(k)) top = Math.max(top, 150); // not loaded yet: assume mountains
+    else top = Math.max(top, heights.get(k) ?? 63); // water: sea level
+  }
+  return top;
+}
+
+/**
+ * A dry place to land near `target`: the target's own column if it is land, else the nearest land
+ * chunk of the scan (by chunk centre). Undefined when only water is around.
+ */
+export function landingSpot(heights: Map<string, number | undefined>, target: Pos): Pos | undefined {
+  const k = `${Math.floor(target.x) >> 4},${Math.floor(target.z) >> 4}`;
+  const own = heights.get(k);
+  if (own !== undefined) return { x: target.x, y: own, z: target.z };
+  let best: Pos | undefined;
+  for (const [key, y] of heights) {
+    if (y === undefined) continue;
+    const [cx, cz] = key.split(",").map(Number) as [number, number];
+    const p = { x: cx * 16 + 8, y, z: cz * 16 + 8 };
+    if (!best || horizontal(p, target) < horizontal(best, target)) best = p;
+  }
+  return best;
+}
+
+async function itemSlot(rt: AgentRuntime, id: string): Promise<InvItem | undefined> {
+  const inv = await rt.body.inventory();
+  return [...inv.hotbar, ...inv.main].find((it) => it.id === id);
+}
+
+/** Hold rockets in the selected hotbar slot; false when there are none. */
+async function holdRockets(rt: AgentRuntime): Promise<boolean> {
+  const inv = await rt.body.inventory();
+  const inHotbar = inv.hotbar.find((it) => it.id === "minecraft:firework_rocket");
+  if (inHotbar) {
+    await rt.body.selectHotbar(inHotbar.slot);
+    return true;
+  }
+  const inMain = inv.main.find((it) => it.id === "minecraft:firework_rocket");
+  if (!inMain) return false;
+  await rt.body.swapSlots(inMain.slot, inv.selectedSlot);
+  return true;
+}
+
+/** Fly to `target` (x, z; y is ignored) with the elytra and land on dry ground near it. */
+export async function flyTo(rt: AgentRuntime, ctx: JobContext, target: Pos, opts: FlyOptions = {}): Promise<string> {
+  const deadline = Date.now() + (opts.maxSeconds ?? 300) * 1000;
+  const minHealth = opts.minHealth ?? 8;
+  let self: SelfState = await rt.body.self();
+  if (self.dimension === "minecraft:the_nether") throw new JobFailure("no flying under the nether roof; walk instead");
+
+  // Put the elytra on, remembering what it replaced.
+  const worn = (await rt.body.equipment()).chest?.id;
+  let swappedSlot: number | undefined;
+  if (worn !== "minecraft:elytra") {
+    const elytra = await itemSlot(rt, "minecraft:elytra");
+    if (!elytra) throw new JobFailure("no elytra in the inventory");
+    await rt.body.swapSlots(elytra.slot, CHEST_SLOT);
+    swappedSlot = elytra.slot;
+    ctx.log(`put on the elytra${worn ? ` (${worn.replace("minecraft:", "")} into slot ${elytra.slot})` : ""}`);
+  }
+  const takeOff = async () => {
+    if (!(await holdRockets(rt))) throw new JobFailure("no firework rockets to take off with");
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await rt.body.look({ pitch: -50 });
+      await rt.body.jump();
+      // Open the wings on the way down from the jump: a second press of jump in the air.
+      for (let i = 0; i < 12; i++) {
+        await ctx.sleep(50);
+        self = await rt.body.self();
+        if (!self.onGround && (self.motion?.y ?? 0) < 0.05) break;
+      }
+      await rt.body.setInput({ jump: true });
+      await ctx.sleep(100);
+      await rt.body.setInput({ jump: false });
+      await ctx.sleep(100);
+      self = await rt.body.self();
+      if (self.fallFlying) {
+        await rt.body.useItem();
+        return;
+      }
+      await ctx.sleep(600);
+    }
+    throw new JobFailure("could not open the elytra after three jumps (is there room above?)");
+  };
+
+  try {
+    if (self.inWater) throw new JobFailure("in water: get onto land first");
+    if (!self.fallFlying) await takeOff();
+    ctx.log(`took off @ ${fmtPos(self)}`);
+    let lastRocket = Date.now();
+    let heights = surface(await rt.body.scan({ radius: 4 }));
+    let lastScan = Date.now();
+    let landing: Pos | undefined;
+    let rockets = 1;
+    while (true) {
+      ctx.checkpoint();
+      if (Date.now() > deadline) throw new JobFailure(`time limit reached @ ${fmtPos(self)}`);
+      await ctx.sleep(TICK_MS);
+      self = await rt.body.self();
+      if (self.onGround || self.inWater) break;
+      if (Date.now() - lastScan > 1500) {
+        heights = surface(await rt.body.scan({ radius: 4 }));
+        lastScan = Date.now();
+      }
+      const d = horizontal(self, target);
+      // Choose the landing spot once the target is within sight of the scan.
+      if (!landing && d < 70) {
+        landing = landingSpot(heights, target);
+        if (landing && horizontal(landing, target) > 2) ctx.log(`water at the target: landing on dry ground @ ${fmtPos(landing)}`);
+      }
+      const goal = landing ?? target;
+      const dGoal = horizontal(self, goal);
+      const ground = landing?.y ?? highestAhead(heights, self, goal, 16);
+      const above = self.y - ground;
+      const yaw = yawTo(self, goal);
+      const lowHealth = self.health <= minHealth;
+      if (!self.fallFlying) {
+        // Knocked out of the glide in the air: open the wings again.
+        await rt.body.setInput({ jump: true });
+        await ctx.sleep(100);
+        await rt.body.setInput({ jump: false });
+        continue;
+      }
+      if (landing && dGoal < Math.max(24, above * 1.3)) {
+        // Approach: a glide slope towards the spot, no rockets; steeper when high above it.
+        const slope = Math.min(40, Math.max(12, (Math.atan2(above, Math.max(dGoal, 1)) * 180) / Math.PI));
+        await rt.body.look({ yaw, pitch: dGoal < 3 ? 60 : slope });
+        continue;
+      }
+      // Cruise above the highest ground ahead.
+      const cruise = Math.max(MIN_CRUISE, highestAhead(heights, self, goal, 96) + CLEARANCE);
+      const climb = self.y < cruise - 6;
+      const pitch = lowHealth ? 15 : climb ? -35 : self.y > cruise + 20 ? 12 : -2;
+      await rt.body.look({ yaw, pitch });
+      const speed = Math.hypot(self.motion?.x ?? 0, self.motion?.z ?? 0);
+      if (!lowHealth && Date.now() - lastRocket > ROCKET_EVERY_MS && (climb || speed < 1.2)) {
+        if (await holdRockets(rt)) {
+          await rt.body.useItem();
+          rockets++;
+          lastRocket = Date.now();
+        }
+      }
+    }
+    if (self.inWater) {
+      // Swim up and out; the job that called us can walk to the shore.
+      await rt.body.setInput({ jump: true });
+      await ctx.sleep(1500);
+      await rt.body.setInput({ jump: false });
+      ctx.log("came down in water");
+    }
+    return `flew to ${fmtPos(self)} (${Math.round(distance(self, target))}m from the target) with ${rockets} rocket${rockets === 1 ? "" : "s"}, health ${Math.round(self.health)}`;
+  } finally {
+    await rt.body.stopMoving().catch(() => {});
+    if (swappedSlot !== undefined) {
+      // The chestplate went into the elytra's slot: swap them back.
+      await rt.body.swapSlots(swappedSlot, CHEST_SLOT).catch(() => {});
+    }
+  }
+}

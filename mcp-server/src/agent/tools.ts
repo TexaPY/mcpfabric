@@ -32,6 +32,7 @@ import { listen, type Hearing } from "./listen.js";
 import { formatMemory, MEMORY_KINDS, MEMORY_STATUSES, SentLedger, type Memory, type MemoryKind } from "./memory.js";
 import { mineTunnel } from "./mining.js";
 import { formatObserveReport } from "./observe.js";
+import { flyTo } from "./elytra.js";
 import { equipBest, fight, follow, giveItems, recoverItems, sleepTillMorning, standGuard } from "./chores.js";
 import { parseSchematic, planToSchematic, readSchematicFile, schematicsDir, schematicToPlan, shownPath, writeSchematic, writeSchematicFile } from "./schematic.js";
 import { collectRecipes, formatPlan, plan } from "./planner.js";
@@ -967,6 +968,23 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     inputSchema: {},
     annotations: WRITE,
     job: async (rt) => ({ kind: "recover", summary: "dropped items", run: (ctx) => recoverItems(rt, ctx) }),
+  }),
+  jobTool({
+    name: "fly_to",
+    title: "Fly there with an elytra (job)",
+    description:
+      "Background job: put on the elytra from the inventory, take off with a firework rocket, cruise high above the land ahead (rockets as needed), glide down to dry ground at x/z (the nearest land if the spot is water) and put the chestplate back on. Needs an elytra and rockets; not in the nether.",
+    inputSchema: {
+      x: z.number().describe("X coordinate."),
+      z: z.number().describe("Z coordinate."),
+      maxSeconds: z.number().int().min(10).max(900).optional().default(300),
+    },
+    annotations: WRITE,
+    job: async (rt, args) => ({
+      kind: "fly",
+      summary: `to ${Math.round(args.x)} ${Math.round(args.z)}`,
+      run: (ctx) => flyTo(rt, ctx, { x: args.x, y: 0, z: args.z }, { maxSeconds: args.maxSeconds }),
+    }),
   }),
   jobTool({
     name: "give_items",

@@ -257,6 +257,11 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     assert.equal(world.worn.helmet?.id, "minecraft:iron_helmet", "dressed again");
     assert.ok(rt.memory.findAt("sp:test", { dim: "minecraft:overworld", x: 12, y: 64, z: 5 }, ["event"])?.tags.includes("death"));
   },
+  fly_to: async ({ world, tool }) => {
+    assert.match(await tool("fly_to", { x: 100, z: 0, waitSeconds: 20 }), /\[failed\][\s\S]*no elytra in the inventory/);
+    world.give("minecraft:elytra", 1, 5);
+    assert.match(await tool("fly_to", { x: 100, z: 0, waitSeconds: 20 }), /\[failed\][\s\S]*no firework rockets/);
+  },
   give_items: async ({ world, tool }) => {
     world.give("minecraft:bread", 5, 0).give("minecraft:iron_ingot", 3, 1).give("minecraft:stone_pickaxe", 1, 2);
     assert.match(await tool("give_items", { items: ["bread"], waitSeconds: 20 }), /\[failed\][\s\S]*no player within 48m/);
