@@ -2,15 +2,16 @@
 	"schemaVersion": 1,
 	"id": "mcpfabric",
 	"version": "${version}",
-	"name": "MCP Fabric",
+	"name": "MCP Companion",
 	"description": "Exposes full read & control access to Minecraft through an embedded HTTP bridge, designed to be driven by an MCP server so AI agents can observe and control the game.",
 	"authors": [
-		"dabinayo"
+		"dabinayo",
+		"TexaPY"
 	],
 	"contact": {
-		"homepage": "https://modrinth.com/mod/mcpfabric",
-		"issues": "https://github.com/denfry/mcpfabric/issues",
-		"sources": "https://github.com/denfry/mcpfabric"
+		"homepage": "https://modrinth.com/mod/mcp-companion",
+		"issues": "https://github.com/TexaPY/mcpfabric/issues",
+		"sources": "https://github.com/TexaPY/mcpfabric"
 	},
 	"icon": "assets/mcpfabric/icon.png",
 	"license": "MIT",

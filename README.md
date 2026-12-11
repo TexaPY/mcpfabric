@@ -1,12 +1,12 @@
 <div align="center">
   <img src="docs/assets/mcpfabric-icon-512.png" alt="MCP Fabric grass block, AI network, and bridge emblem" width="180" height="180">
 
-# MCP Fabric — AI control for Minecraft
+# MCP Companion — an AI friend that plays Minecraft with you
 
 **Let Claude and other MCP clients see, understand, and play Minecraft through 70+ tools.**
 
 [![Build](https://github.com/denfry/mcpfabric/actions/workflows/build.yml/badge.svg)](https://github.com/denfry/mcpfabric/actions/workflows/build.yml)
-[![Modrinth downloads](https://img.shields.io/modrinth/dt/eA63YgUh?logo=modrinth&label=Modrinth)](https://modrinth.com/mod/mcpfabric)
+[![Modrinth downloads](https://img.shields.io/modrinth/dt/mcp-companion?logo=modrinth&label=Modrinth)](https://modrinth.com/mod/mcp-companion)
 [![npm](https://img.shields.io/npm/v/mcpfabric-mcp-server?logo=npm&label=npm)](https://www.npmjs.com/package/mcpfabric-mcp-server)
 [![License: MIT](https://img.shields.io/github/license/denfry/mcpfabric)](LICENSE)
 
@@ -19,7 +19,7 @@
 [![MCP Fabric (Minecraft) MCP server](https://mcprush.com/badge/mcp-fabric-minecraft/compact.svg)](https://mcprush.com/to/mcp-fabric-minecraft?ref=badge)
 [![MCP Marketplace](https://img.shields.io/badge/MCP%20Marketplace-mcpfabric-7C3AED)](https://mcp-marketplace.io/server/io-github-denfry-mcpfabric)
 
-[Download on Modrinth](https://modrinth.com/mod/mcpfabric) ·
+[Download on Modrinth](https://modrinth.com/mod/mcp-companion) ·
 [Installation](#quick-start) ·
 [Tools](#tools-70) ·
 [Security](SECURITY.md) ·
@@ -27,7 +27,7 @@
 [Contributing](CONTRIBUTING.md)
 </div>
 
-> **This is a fork of [denfry/mcpfabric](https://github.com/denfry/mcpfabric)** (MIT, © 2026 dabinayo).
+> **MCP Companion is a fork of [MCP Fabric](https://github.com/denfry/mcpfabric)** (MIT, © 2026 dabinayo).
 > It adds Minecraft 26.4 support (Fabric), a Turkish translation, and a companion bot that plays
 > alongside you: you give it errands in the game chat and it runs them on its own.
 > See [What this fork adds](#what-this-fork-adds). All credit for the original mod goes to its authors.
@@ -292,6 +292,9 @@ run. See [docs/SUPERVISED.md](docs/SUPERVISED.md).
 ---
 
 ## 2. MCP server
+
+> **MCP Companion:** the npm package is the original MCP Fabric server, without the companion and
+> the new jobs of this fork. Build `mcp-server` from this repository (below) to get them.
 
 The server is on npm as [`mcpfabric-mcp-server`](https://www.npmjs.com/package/mcpfabric-mcp-server):
 `npx -y mcpfabric-mcp-server` runs it without a checkout. To build it from source:

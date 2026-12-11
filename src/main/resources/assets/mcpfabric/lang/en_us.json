@@ -1,7 +1,7 @@
 {
-	"key.mcpfabric.toggle_ai": "Pause / resume the AI (MCP Fabric)",
-	"key.mcpfabric.approve": "Approve the AI's request (MCP Fabric)",
-	"key.mcpfabric.deny": "Deny the AI's request (MCP Fabric)",
+	"key.mcpfabric.toggle_ai": "Pause / resume the AI (MCP Companion)",
+	"key.mcpfabric.approve": "Approve the AI's request (MCP Companion)",
+	"key.mcpfabric.deny": "Deny the AI's request (MCP Companion)",
 	"mcpfabric.ai.has_control": "AI has control. Press %s to take it back.",
 	"mcpfabric.ai.already_paused": "The AI is already paused. Press %s or run /mcpfabric resume.",
 	"mcpfabric.ai.paused": "AI paused. Its actions are refused until you resume. Press %s or run /mcpfabric resume.",

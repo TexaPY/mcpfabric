@@ -1,7 +1,7 @@
 {
-	"key.mcpfabric.toggle_ai": "Yapay zekâyı duraklat / sürdür (MCP Fabric)",
-	"key.mcpfabric.approve": "Yapay zekânın isteğini onayla (MCP Fabric)",
-	"key.mcpfabric.deny": "Yapay zekânın isteğini reddet (MCP Fabric)",
+	"key.mcpfabric.toggle_ai": "Yapay zekâyı duraklat / sürdür (MCP Companion)",
+	"key.mcpfabric.approve": "Yapay zekânın isteğini onayla (MCP Companion)",
+	"key.mcpfabric.deny": "Yapay zekânın isteğini reddet (MCP Companion)",
 	"mcpfabric.ai.has_control": "Kontrol yapay zekâda. Geri almak için %s tuşuna bas.",
 	"mcpfabric.ai.already_paused": "Yapay zekâ zaten duraklatılmış. Sürdürmek için %s tuşuna bas veya /mcpfabric resume yaz.",
 	"mcpfabric.ai.paused": "Yapay zekâ duraklatıldı. Sen sürdürene kadar eylemleri reddedilir. Sürdürmek için %s tuşuna bas veya /mcpfabric resume yaz.",
