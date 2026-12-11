@@ -273,7 +273,7 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     assert.match(await tool("fly_to", { x: 100, z: 0, waitSeconds: 20 }), /\[failed\][\s\S]*no firework rockets/);
   },
   idle_guard: async ({ world, rt, tool }) => {
-    assert.equal(await tool("idle_guard", { on: true }), "idle guard on");
+    assert.equal(await tool("idle_guard", { on: true }), "idle guard on, night-home off");
     assert.equal(await rt.idleGuard.tick(), undefined, "nothing around: nothing to do");
     world.mobs.push({ uuid: "zombie-1", type: "minecraft:zombie", x: 3, y: 64, z: 0.5, health: 5 });
     world.give("minecraft:iron_sword", 1, 0);
@@ -283,7 +283,24 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     Object.assign(world.player, { inWater: true, air: 40 });
     assert.equal(await rt.idleGuard.tick(), "out of breath");
     assert.match(await tool("job_status", { waitSeconds: 30 }), /came up for air/);
-    assert.equal(await tool("idle_guard", { on: false }), "idle guard off");
+    Object.assign(world.player, { inWater: false, air: 300 });
+
+    // Night-home: idle at night, nobody near, a remembered home: walk there and sleep.
+    assert.equal(await tool("idle_guard", { on: true, nightHome: true }), "idle guard on, night-home on");
+    rt.idleGuard.nightIdleMs = 0;
+    world.give("minecraft:red_bed", 1, 1);
+    await tool("remember", { kind: "place", title: "Home", tags: ["home"], x: 20, y: 64, z: 0 });
+    assert.equal(await rt.idleGuard.tick(), undefined, "day: stay");
+    world.dayTime = 14_000;
+    world.mobs.push({ uuid: "p-1", type: "minecraft:player", kind: "player", x: 3, y: 64, z: 1, health: 20 });
+    assert.equal(await rt.idleGuard.tick(), undefined, "a friend near: stay with them");
+    world.mobs.length = 0;
+    assert.equal(await rt.idleGuard.tick(), "night: going home");
+    assert.match(await tool("job_status", { waitSeconds: 50 }), /reflex \[done\][\s\S]*went home \(Home\) and slept until morning/);
+    assert.ok(Math.abs(world.player.x - 20) < 6, `walked home, at x ${world.player.x}`);
+    world.dayTime = 14_000;
+    assert.equal(await rt.idleGuard.tick(), undefined, "once a night");
+    assert.equal(await tool("idle_guard", { on: false, nightHome: false }), "idle guard off, night-home off");
   },
   give_items: async ({ world, tool }) => {
     world.give("minecraft:bread", 5, 0).give("minecraft:iron_ingot", 3, 1).give("minecraft:stone_pickaxe", 1, 2);

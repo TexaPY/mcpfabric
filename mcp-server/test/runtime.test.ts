@@ -196,6 +196,18 @@ test("travel_to reaches a remembered place; unreachable targets fail cleanly", a
   assert.match(await tool("job_cancel"), /cancelled job/);
 });
 
+test("travel_to digs stairs up out of a deep cave with no walking route", async () => {
+  const { world, tool } = setup();
+  world.give("minecraft:stone_pickaxe", 1, 0).give("minecraft:cobblestone", 32, 1);
+  for (let x = -1; x <= 1; x++) for (let z = -1; z <= 13; z++) for (let y = 64; y <= 76; y++) if (!(x === 0 && z === 0 && y < 66)) world.set({ x, y, z }, "minecraft:stone");
+  world.noPathBelow = 74;
+  const out = await tool("travel_to", { x: 0, y: 74, z: 14, allowDig: true, waitSeconds: 50 });
+  assert.match(out, /\[done\][\s\S]*arrived near/);
+  assert.match(out, /digging stairs up to 74/);
+  assert.match(out, /climbed 10 steps up/);
+  assert.ok(world.player.y >= 74, `on top, at y ${world.player.y}`);
+});
+
 test("job manager: one job at a time, cancel, wait", async () => {
   const jobs = new JobManager();
   const job = jobs.start("wait", "sleep", async (ctx) => {

@@ -33,6 +33,8 @@ export interface ServerConfig {
   scripts: boolean;
   /** Fight back and come up for air between jobs too (MCPFABRIC_IDLE_GUARD). */
   idleGuard: boolean;
+  /** With the idle guard: go home and sleep when left idle at night (MCPFABRIC_NIGHT_HOME). */
+  nightHome: boolean;
   /** Tool groups to serve (MCPFABRIC_TOOLSETS); all of them by default. */
   toolsets: Set<string>;
 }
@@ -87,6 +89,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     },
     scripts: !/^(0|false|off|no)$/i.test(env.MCPFABRIC_SCRIPTS ?? ""),
     idleGuard: on(env.MCPFABRIC_IDLE_GUARD),
+    nightHome: on(env.MCPFABRIC_NIGHT_HOME),
     toolsets: parseToolsets(env.MCPFABRIC_TOOLSETS),
   };
 }

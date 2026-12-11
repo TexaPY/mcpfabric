@@ -40,6 +40,7 @@ import type { Memory } from "./memory.js";
 import { poiTitle } from "./observe.js";
 import { collectRecipes, formatPlan, plan, type PlanStep } from "./planner.js";
 import type { AgentRuntime } from "./runtime.js";
+import { climbOut } from "./mining.js";
 import { Guard, readyTools, vitals, waitFor } from "./survival.js";
 import { chunkOf } from "./worldmap.js";
 
@@ -165,6 +166,10 @@ function noRouteHint(moves: Required<NavMoves>): string {
 /** Walk to `target` in segments, re-planning around obstacles. */
 /** Blocks around a remembered base (a memory tagged "base" or "home") where travel does not dig. */
 const BASE_CARE = 24;
+/** A target this many blocks higher, with no walking route, is reached by digging stairs up. */
+const CLIMB_RISE = 8;
+/** Most levels one staircase climbs before the walker tries again. */
+const CLIMB_STEP = 48;
 
 export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { dim?: string }, opts: TravelOptions = {}): Promise<string> {
   const reach = opts.reach ?? 2;
@@ -183,6 +188,23 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
   if (careful) moves = { ...moves, allowDig: false, allowPillar: opts.allowPillar ?? false };
   let failures = 0;
   let segments = 0;
+  let climbs = 0;
+  // Far below the target (a deep cave, a mine) the walker's segments find no way up: dig
+  // stairs toward it instead, then walk on from the top.
+  const climb = async (self: SelfState): Promise<boolean> => {
+    if (!moves.allowDig || careful || target.y - self.y < CLIMB_RISE || climbs >= 6) return false;
+    climbs++;
+    const y = Math.min(Math.floor(target.y), Math.floor(self.y) + CLIMB_STEP);
+    ctx.log(`no walking route up to level ${Math.floor(target.y)}: digging stairs up to ${y}`);
+    try {
+      ctx.log(await climbOut(rt, ctx, { y, toward: target, maxSeconds: 300 }));
+      return true;
+    } catch (err) {
+      if (!(err instanceof JobFailure)) throw err;
+      ctx.log(`stairs up failed: ${err.message}`);
+      return false;
+    }
+  };
   for (let i = 0; i < 300; i++) {
     ctx.checkpoint();
     const self = await vitals(rt, ctx, minHealth);
@@ -203,6 +225,10 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
       }
     }
     if (!started) {
+      if (await climb(self)) {
+        failures = 0;
+        continue;
+      }
       failures++;
       ctx.log(`no path from ${fmtPos(self)} (${candidates.length} waypoints tried)`);
       if (failures >= 3 && careful) {
@@ -226,6 +252,10 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
     } else if (end !== "interrupted") {
       failures++;
       ctx.log(`segment toward ${fmtPos(started.pos)} ended: ${end}`);
+      if (failures >= 2 && (await climb(await rt.body.self()))) {
+        failures = 0;
+        continue;
+      }
       if (failures >= 4) throw new JobFailure(`navigation keeps failing near ${fmtPos(self)} (${end})`);
     }
     // Keep the map growing along the way so later waypoints know the terrain height.

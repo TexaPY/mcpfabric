@@ -271,6 +271,7 @@ node dist/index.js        # finds the running game through ~/.mcpfabric/bridge.j
 | `MCPFABRIC_CHANNEL_RATE` | `6`                    | At most this many channel messages per minute.    |
 | `MCPFABRIC_SCRIPTS`    | on                       | `0` / `false` / `off` removes the script tools (`run_script`, skills). |
 | `MCPFABRIC_IDLE_GUARD` | off                      | `1` / `on`: between jobs the player still fights back and comes up for air (also the `idle_guard` tool). |
+| `MCPFABRIC_NIGHT_HOME` | off                      | `1` / `on`: with the idle guard, a player left idle at night with nobody near walks to its remembered home or base and sleeps. |
 | `MCPFABRIC_TOOLSETS`   | all tools                | Serve only some tools; see [Tool sets](#tool-sets). |
 
 ### Tool sets

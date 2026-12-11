@@ -50,6 +50,10 @@ public final class BotController {
 	// desired movement
 	private volatile boolean fwd, back, left, right, jumpHeld, sneak, sprint;
 	private int jumpOnceTicks = 0;
+	/** The player stood on the ground while the current jump-once press was held. */
+	private boolean jumpOnceHadGround;
+	/** Ticks a jump-once press is held at most: a press that only lasts while the player is in the air is lost. */
+	private static final int JUMP_ONCE_MAX_TICKS = 10;
 	/** Jump held by navigation (swimming, climbing), apart from the jump a movement command holds. */
 	private boolean navJump;
 
@@ -298,8 +302,14 @@ public final class BotController {
 		return drivingKeys;
 	}
 
+	/**
+	 * One jump. The key stays down until the player has stood on the ground and left it, at
+	 * most {@link #JUMP_ONCE_MAX_TICKS} ticks: a short press that fell on ticks where the player
+	 * was in the air (stepping down, at a slab edge) did nothing.
+	 */
 	public synchronized void jumpOnce() {
-		jumpOnceTicks = Math.max(jumpOnceTicks, 2);
+		jumpOnceTicks = Math.max(jumpOnceTicks, JUMP_ONCE_MAX_TICKS);
+		jumpOnceHadGround = false;
 	}
 
 	public synchronized void startMining(BlockPos pos, Direction face) {
@@ -388,6 +398,15 @@ public final class BotController {
 			}
 			if (seqSteps != null) {
 				tickSequence(mc, p);
+			}
+			if (jumpOnceTicks > 0) {
+				if (p.onGround()) {
+					jumpOnceHadGround = true;
+				} else if (jumpOnceHadGround) {
+					// Left the ground after standing on it with the key down: the jump happened.
+					jumpOnceTicks = 0;
+					jumpOnceHadGround = false;
+				}
 			}
 			boolean driving = fwd || back || left || right || jumpHeld || navJump || sneak || sprint || jumpOnceTicks > 0 || path != null || seqSteps != null;
 			if (driving) {

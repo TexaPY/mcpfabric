@@ -33,6 +33,8 @@ export class FakeWorld implements Bridge {
   containers = new Map<string, Map<number, { id: string; count: number }>>();
   recipes: Recipe[] = [];
   unreachable = new Set<string>();
+  /** The walker finds no path further than a step while the player stands below this level (a deep cave); walking keeps the level then. */
+  noPathBelow?: number;
   /** Reachable only by digging. */
   walled = new Set<string>();
   /** How many blocks a fresh drop falls, one per look at the entities; no path leads to it meanwhile. */
@@ -194,13 +196,14 @@ export class FakeWorld implements Bridge {
         this.paths.push({ ...a });
         const target = { x: a.x, y: a.y, z: a.z };
         const midAir = this.drops.some((d) => d.fall > 0 && key(d) === key(target));
+        if (this.noPathBelow !== undefined && p.y < this.noPathBelow && Math.hypot(a.x - p.x, a.z - p.z) > 3) throw new BridgeError({ code: "not_found", message: "No path found" });
         if (midAir || this.unreachable.has(key(target)) || (a.allowDig === false && this.walled.has(key(target)))) throw new BridgeError({ code: "not_found", message: "No path found" });
         // Arrive on the target when asked to get closer than a block, else next to it.
         const onTop = (a.reachRadius ?? 1) < 1;
         p.x = Math.floor(a.x) + (onTop ? 0.5 : 1.5);
         p.z = Math.floor(a.z) + 0.5;
         // Stepping onto an exact cell (a stair step) changes level; otherwise stay on the flat ground.
-        p.y = onTop && a.y !== undefined ? Math.floor(a.y) : 64;
+        p.y = onTop && a.y !== undefined ? Math.floor(a.y) : this.noPathBelow !== undefined ? p.y : 64;
         this.navState = "reached";
         // Like vanilla: items are picked up only when the player is right on them.
         for (const d of [...this.drops]) {

@@ -453,6 +453,7 @@ async function main(): Promise<void> {
     try {
       runtime = newRuntime(bridge);
       log(`agent runtime ready (memory: ${dbPath}, opened on first use)`);
+      runtime.idleGuard.nightHome = cfg.nightHome;
       if (cfg.idleGuard) {
         runtime.idleGuard.start();
         log("idle guard on: the player defends itself and comes up for air between jobs");

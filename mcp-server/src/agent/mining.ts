@@ -414,12 +414,14 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: Branch
  * Dig a staircase up to open sky (or to level `y`): the way out of a mine when no path leads back.
  * Turns away from water, lava and gravel it cannot clear, like the tunnel does on the way down.
  */
-export async function climbOut(rt: AgentRuntime, ctx: JobContext, opts: { y?: number; maxSeconds?: number } = {}): Promise<string> {
+export async function climbOut(rt: AgentRuntime, ctx: JobContext, opts: { y?: number; maxSeconds?: number; toward?: Pos } = {}): Promise<string> {
   const start = await vitals(rt, ctx, 6);
   const deadline = Date.now() + (opts.maxSeconds ?? 600) * 1000;
   await readyTools(rt);
   const guard = new Guard(rt, ctx);
-  let facing = ORDER.indexOf(nearestDirection(start.yaw));
+  // Stairs toward a place climb in its direction; otherwise the way the player looks.
+  const yaw = opts.toward ? (Math.atan2(-(opts.toward.x - start.x), opts.toward.z - start.z) * 180) / Math.PI : start.yaw;
+  let facing = ORDER.indexOf(nearestDirection(yaw));
   let at = feetOf(start);
   let turns = 0;
   let steps = 0;

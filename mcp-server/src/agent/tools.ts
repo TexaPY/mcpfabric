@@ -1204,14 +1204,18 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     name: "idle_guard",
     title: "Guard the player between jobs",
     description:
-      "Turn the idle guard on or off (MCPFABRIC_IDLE_GUARD turns it on at start). While no job runs it looks around every second: a monster close or damage taken starts a short defence job, running out of breath under water a swim up. Without it a player waiting for orders does nothing.",
-    inputSchema: { on: z.boolean() },
+      "Turn the idle guard on or off (MCPFABRIC_IDLE_GUARD turns it on at start). While no job runs it looks around every second: a monster close or damage taken starts a short defence job, running out of breath under water a swim up. Without it a player waiting for orders does nothing. nightHome (MCPFABRIC_NIGHT_HOME at start): after 30 s idle at night with no other player within 24 blocks, walk to the nearest memory tagged home or base and sleep there, once a night.",
+    inputSchema: {
+      on: z.boolean(),
+      nightHome: z.boolean().optional().describe("Go home and sleep when left idle at night; unchanged when left out."),
+    },
     annotations: STEER,
     run: async (rt, _session, args) => {
+      if (args.nightHome !== undefined) rt.idleGuard.nightHome = args.nightHome;
       if (args.on) rt.idleGuard.start();
       else rt.idleGuard.stop();
       const err = rt.idleGuard.lastError;
-      return `idle guard ${rt.idleGuard.on ? "on" : "off"}${err ? ` (last look failed: ${err})` : ""}`;
+      return `idle guard ${rt.idleGuard.on ? "on" : "off"}, night-home ${rt.idleGuard.nightHome ? "on" : "off"}${err ? ` (last look failed: ${err})` : ""}`;
     },
   },
 

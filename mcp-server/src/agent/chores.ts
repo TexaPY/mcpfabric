@@ -214,8 +214,8 @@ export async function follow(rt: AgentRuntime, ctx: JobContext, opts: FollowOpti
 
 const BED = /_bed$/;
 /** Beds work from dusk to dawn (day time in ticks), and in thunderstorms. */
-const DUSK = 12_542;
-const DAWN = 23_460;
+export const DUSK = 12_542;
+export const DAWN = 23_460;
 
 /** Sleep through the night in a bed nearby, or in one from the inventory, which is taken along again. */
 export async function sleepTillMorning(rt: AgentRuntime, ctx: JobContext): Promise<string> {
