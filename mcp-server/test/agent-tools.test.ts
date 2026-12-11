@@ -401,6 +401,8 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     assert.match(await tool("build_structure", { name: "hut", waitSeconds: 30 }), /\[failed\][\s\S]*missing materials: oak_planks×23 oak_door×1/);
     world.give("minecraft:oak_planks", 23).give("minecraft:oak_door", 1);
     world.set({ x: 6, y: 64, z: 6 }, "minecraft:dirt");
+    // Water and grass in a wall cell are built over, not "cleared" (water cannot be broken).
+    world.set({ x: 5, y: 64, z: 5 }, "minecraft:water[level=0]").set({ x: 7, y: 64, z: 5 }, "minecraft:short_grass");
     const out = await tool("build_structure", { name: "hut", waitSeconds: 30 });
     assert.match(out, /\[done\][\s\S]*placed 24\/24 · cleared 1\/1[\s\S]*the build matches the plan/);
     assert.equal(world.count("minecraft:oak_planks"), 0);

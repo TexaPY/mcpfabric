@@ -333,7 +333,8 @@ export class FakeWorld implements Bridge {
         const held = this.slots.get(p.selected);
         if (!held) throw new BridgeError({ code: "bad_request", message: "The main hand holds no block" });
         if (Math.hypot(a.x + 0.5 - p.x, a.y + 0.5 - (p.y + 1.62), a.z + 0.5 - p.z) > 5.5) return { result: "OUT_OF_REACH", placed: false };
-        if (this.blockAt(a as P)) return { result: "OCCUPIED", placed: false };
+        const there = this.blockAt(a as P);
+        if (there && !/^minecraft:(water|short_grass|tall_grass)(\[|$)/.test(there)) return { result: "OCCUPIED", placed: false };
         const wanted = String(a.state).includes(":") ? String(a.state) : `minecraft:${a.state}`;
         const base = wanted.replace(/\[.*$/, "");
         if (base.replace(/wall_torch$/, "torch") !== held.id) return { result: "NO_CLICK_GIVES_THAT_STATE", placed: false, reachable: [held.id] };

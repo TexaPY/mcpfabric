@@ -340,6 +340,10 @@ function propsOf(state: string | undefined): Record<string, string> {
   }
 }
 
+/** Blocks a placed block replaces on its own (fluids, plants, snow layers). */
+export const REPLACEABLE =
+  /^minecraft:(water|bubble_column|short_grass|tall_grass|fern|large_fern|dead_bush|seagrass|tall_seagrass|snow|vine|glow_lichen|leaf_litter|bush|short_dry_grass|tall_dry_grass|structure_void|light|fire|soul_fire)$/;
+
 const height = (p: Probe | undefined) => p?.height ?? (p?.air ? 0 : 1);
 
 /** Can a player's body be in this cell? */
@@ -375,7 +379,9 @@ export function compare(c: Compiled, probe: (p: Pos) => Probe | undefined): { ok
       else mismatches.push({ cell, kind: "obstructed", actual: p.state ?? p.id ?? "?" });
       continue;
     }
-    if (p.air || !p.id) {
+    // Water, grass and the like are replaced by placing a block into them: nothing to clear first
+    // (water cannot be broken at all, which used to stall the build).
+    if (p.air || !p.id || (REPLACEABLE.test(p.id) && p.id !== cell.want.id)) {
       mismatches.push({ cell, kind: "missing" });
       continue;
     }
