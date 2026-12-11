@@ -19,7 +19,10 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.MenuProvider;
+import net.minecraft.network.protocol.game.ServerboundSelectTradePacket;
 import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.MerchantMenu;
+import net.minecraft.world.item.trading.MerchantOffer;
 import net.minecraft.world.inventory.ResultSlot;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
@@ -121,6 +124,20 @@ public final class ContainerHandlers {
 			return o;
 		}));
 
+		// A villager's trade: select offer N like a click in its list, which moves the price into the
+		// two input slots; the caller then takes the result from slot 2 (quick_move) as often as wanted.
+		router.register("container.selectTrade", ctx -> ClientMc.call(() -> {
+			requireControl();
+			LocalPlayer p = ClientMc.player();
+			if (!(p.containerMenu instanceof MerchantMenu menu)) throw RpcException.badRequest("No trading screen is open.");
+			int index = ctx.getInt("index");
+			if (index < 0 || index >= menu.getOffers().size()) throw RpcException.badRequest("Offer out of range 0-" + (menu.getOffers().size() - 1) + ": " + index);
+			menu.setSelectionHint(index);
+			menu.tryMoveItems(index);
+			p.connection.send(new ServerboundSelectTradePacket(index));
+			return state(p);
+		}));
+
 		router.register("container.close", ctx -> ClientMc.call(() -> {
 			LocalPlayer p = ClientMc.player();
 			if (p.containerMenu != p.inventoryMenu || currentScreen() != null) {
@@ -169,6 +186,23 @@ public final class ContainerHandlers {
 		}
 		o.addProperty("size", size);
 		o.add("slots", slots);
+		if (menu instanceof MerchantMenu merchant) {
+			JsonArray offers = new JsonArray();
+			int i = 0;
+			for (MerchantOffer offer : merchant.getOffers()) {
+				JsonObject t = new JsonObject();
+				t.addProperty("index", i++);
+				t.add("costA", stackJson(offer.getCostA()));
+				if (!offer.getCostB().isEmpty()) t.add("costB", stackJson(offer.getCostB()));
+				t.add("result", stackJson(offer.getResult()));
+				t.addProperty("uses", offer.getUses());
+				t.addProperty("maxUses", offer.getMaxUses());
+				if (offer.isOutOfStock()) t.addProperty("outOfStock", true);
+				offers.add(t);
+			}
+			o.add("offers", offers);
+			o.addProperty("merchantLevel", merchant.getTraderLevel());
+		}
 		return o;
 	}
 
@@ -193,6 +227,13 @@ public final class ContainerHandlers {
 		return Minecraft.getInstance().screen;
 		//?} else
 		/*return Minecraft.getInstance().gui.screen();*/
+	}
+
+	static JsonObject stackJson(ItemStack stack) {
+		JsonObject o = new JsonObject();
+		o.addProperty("id", itemId(stack));
+		o.addProperty("count", stack.getCount());
+		return o;
 	}
 
 	static String itemId(ItemStack stack) {

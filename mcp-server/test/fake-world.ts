@@ -51,7 +51,13 @@ export class FakeWorld implements Bridge {
   /** Mobs come this much closer with every look at the entities; like a lit creeper, they stand still from 3 blocks until the player is 7 away. */
   mobStep = 0;
   private seq = 0;
-  open: { type: string; pos?: P; grid?: { result: { id: string; count: number } | null } } | null = null;
+  open: { type: string; pos?: P; grid?: { result: { id: string; count: number } | null }; trader?: string; selected?: number } | null = null;
+  /** Other players: the server knows them by name; the client sees them as entities. */
+  players: { name: string; x: number; y: number; z: number; health: number; food: number; dimension: string; dead?: boolean; lastDeath?: P & { dimension: string } }[] = [];
+  /** What the player said in chat. */
+  said: string[] = [];
+  /** Villagers' trades by uuid. */
+  offers = new Map<string, { costA: { id: string; count: number }; costB?: { id: string; count: number }; result: { id: string; count: number }; uses: number; maxUses: number }[]>();
 
   constructor(opts: { ground?: number; radius?: number } = {}) {
     const g = opts.ground ?? 63;
@@ -132,6 +138,10 @@ export class FakeWorld implements Bridge {
         if (p.health <= 0) Object.assign(p, { health: 20, x: 0.5, y: 64, z: 0.5 });
         return "ok";
       case "interact.useEntity": {
+        if (this.offers.has(a.uuid)) {
+          this.open = { type: "minecraft:merchant", trader: a.uuid };
+          return { result: "Success" };
+        }
         const mob = this.mobs.find((m) => m.uuid === a.uuid);
         const held = this.slots.get(p.selected);
         if (!mob || mob.baby || mob.fed || held?.id !== "minecraft:wheat") return { result: "Pass" };
@@ -237,6 +247,7 @@ export class FakeWorld implements Bridge {
         const all = [
           ...this.drops.map((d) => ({ uuid: d.uuid, type: "minecraft:item", kind: "item", x: d.x, y: d.y, z: d.z, item: { id: d.id, count: d.count } })),
           ...this.mobs.map((m) => ({ uuid: m.uuid, type: m.type, kind: m.kind ?? "hostile", x: m.x, y: m.y, z: m.z, health: m.health, ...(m.baby ? { baby: true } : {}) })),
+          ...this.players.filter((o) => !o.dead && o.dimension === p.dimension).map((o) => ({ uuid: `player-${o.name}`, type: "minecraft:player", kind: "player", name: o.name, x: o.x, y: o.y, z: o.z, health: o.health })),
         ]
           .map((e) => ({ ...e, distance: Math.hypot(e.x - p.x, e.y - p.y, e.z - p.z) }))
           .filter((e) => e.distance <= (a.radius ?? 16) && (kinds.length === 0 || kinds.includes(e.kind)))
@@ -385,7 +396,29 @@ export class FakeWorld implements Bridge {
         } else if (id && /chest|barrel/.test(id)) this.open = { type: "minecraft:generic_9x3", pos: a as P };
         return { result: "SUCCESS" };
       }
+      case "players.get": {
+        const o = this.players.find((x) => x.name === a.player);
+        if (!o) throw new BridgeError({ code: "not_found", message: `No online player ${a.player}` });
+        return { ...o, uuid: `player-${o.name}`, maxHealth: 20, gameMode: "survival" };
+      }
+      case "chat.send":
+        this.said.push(String(a.message));
+        return "ok";
+      case "container.selectTrade": {
+        this.open!.selected = a.index;
+        return this.handle("container.state", {});
+      }
       case "container.state": {
+        if (this.open?.trader) {
+          const list = this.offers.get(this.open.trader)!;
+          const o = this.open.selected !== undefined ? list[this.open.selected] : undefined;
+          const pays = o && this.count(o.costA.id) >= o.costA.count && (!o.costB || this.count(o.costB.id) >= o.costB.count) && o.uses < o.maxUses;
+          return {
+            open: true, containerId: 2, type: "minecraft:merchant", size: 3,
+            slots: pays ? [{ slot: 2, ...o.result }] : [],
+            offers: list.map((x, index) => ({ index, ...x, ...(x.uses >= x.maxUses ? { outOfStock: true } : {}) })),
+          };
+        }
         if (!this.open) {
           const grid = this.inventoryGrid;
           return { open: false, containerId: 0, size: 5, slots: grid?.result ? [{ slot: 0, ...grid.result }] : [] };
@@ -442,6 +475,24 @@ export class FakeWorld implements Bridge {
       }
       case "container.click": {
         const furnace = this.open && /furnace|smoker/.test(this.open.type);
+        if (this.open?.trader && a.slot === 2 && a.mode === "quick_move") {
+          const o = this.offers.get(this.open.trader)![this.open.selected ?? -1];
+          if (!o || o.uses >= o.maxUses || !this.removeItem(o.costA.id, o.costA.count)) return "ok";
+          if (o.costB) this.removeItem(o.costB.id, o.costB.count);
+          this.addItem(o.result.id, o.result.count);
+          o.uses++;
+          return "ok";
+        }
+        if (this.open && /9x3/.test(this.open.type) && a.mode === "quick_move" && a.slot < 27) {
+          // Shift-click from the chest into the player's inventory.
+          const items = this.containers.get(key(this.open.pos!));
+          const s = items?.get(a.slot);
+          if (s) {
+            this.addItem(s.id, s.count);
+            items!.delete(a.slot);
+          }
+          return "ok";
+        }
         if (this.open && /9x3/.test(this.open.type) && a.mode === "quick_move" && a.slot >= 27) {
           // Shift-click from the player's part into the chest: onto its own kind, else a free slot.
           const at = key(this.open.pos!);

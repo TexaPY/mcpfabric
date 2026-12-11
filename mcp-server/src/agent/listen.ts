@@ -4,6 +4,7 @@
  * (Claude Code channels push the same things, but only there.)
  */
 import { stripPrefix } from "../channel.js";
+import { parseCommand } from "./companion.js";
 import type { GameEvent } from "./body.js";
 import { formatJob } from "./jobs.js";
 import type { AgentRuntime } from "./runtime.js";
@@ -38,9 +39,13 @@ export async function listen(rt: AgentRuntime, hearing: Hearing, owner: string, 
     const { events, lastId } = await rt.body.events(["chat", "self_death"], hearing.since);
     // A new game starts counting from zero.
     hearing.since = lastId;
+    rt.companion.listenedAt = Date.now();
     for (const e of events) {
       const request = requestOf(e, opts.prefix);
+      // The companion's friend (MCPFABRIC_OWNER): what the companion does not act on itself comes here.
+      const friend = request === undefined && rt.companion.on ? rt.companion.requestIn(e.data ?? {}) : undefined;
       if (request !== undefined) news.push(`your user, in the game chat: ${JSON.stringify(request)}`);
+      else if (friend !== undefined && !parseCommand(friend)) news.push(`${rt.companion.owner} (the friend you play alongside, trusted like your user), in the game chat: ${JSON.stringify(friend.slice(0, MAX_TEXT))}`);
       else if (e.type === "self_death") news.push("your player died: recover_items respawns and fetches the dropped items");
     }
     const last = rt.jobs.get(undefined, owner);

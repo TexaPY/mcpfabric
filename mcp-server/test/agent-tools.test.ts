@@ -318,6 +318,106 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     assert.equal(world.count("minecraft:stone_pickaxe"), 1, "only what was named");
     assert.match(await tool("give_items", { items: ["diamond"], waitSeconds: 20 }), /\[failed\][\s\S]*none of diamond/);
   },
+  companion: async ({ world, rt, tool }) => {
+    assert.match(await tool("companion", { on: true }), /say who the friend is/);
+    world.players.push({ name: "Friend", x: 6, y: 64, z: 0.5, health: 20, food: 20, dimension: "minecraft:overworld" });
+    assert.match(await tool("companion", { on: true, owner: "Friend", lang: "tr" }), /^companion on for Friend, guard off, routine off, answers in Turkish/);
+    // Rounds by hand from here.
+    rt.companion.stop();
+    rt.companion.friendEveryMs = 0;
+    rt.companion.prefixes = ["claude"];
+    let id = 0;
+    const chat = (sender: string, text: string) => world.events.push({ id: ++id, type: "chat", data: { text: `<${sender}> ${text}`, sender, kind: "chat" } });
+    chat("Friend", "claude said before it listened");
+    assert.equal(await rt.companion.tick(), undefined);
+    world.give("minecraft:bread", 10, 0);
+    chat("Stranger", "claude bana 4 ekmek getir");
+    assert.equal(await rt.companion.tick(), undefined, "another player is not obeyed");
+    chat("Friend", "claude bana 4 ekmek getir");
+    assert.equal(await rt.companion.tick(), "give: 4 ekmek to Friend");
+    assert.match(await tool("job_status", { waitSeconds: 30 }), /companion:give \[done\][\s\S]*gave bread×4 to Friend/);
+    assert.equal(world.count("minecraft:bread"), 6);
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(world.said.at(-2), "4 ekmek getiriyorum.");
+    assert.match(world.said.at(-1)!, /^Bitti: gave bread×4 to Friend @ /);
+    chat("Friend", "claude dans et");
+    assert.equal(await rt.companion.tick(), undefined);
+    assert.match(world.said.at(-1)!, /anlamadım/);
+
+    // Bodyguard: a zombie next to the friend is fought.
+    chat("Friend", "claude beni koru");
+    assert.equal(await rt.companion.tick(), "guard on");
+    world.give("minecraft:iron_sword", 1, 1);
+    world.mobs.push({ uuid: "zombie-1", type: "minecraft:zombie", x: 8, y: 64, z: 0.5, health: 5 });
+    assert.equal(await rt.companion.tick(), "defend: zombie near Friend");
+    assert.match(await tool("job_status", { waitSeconds: 30 }), /\[done\][\s\S]*kept Friend safe \(1 fight\)/);
+    // Hurt: food is handed over.
+    world.players[0]!.health = 6;
+    assert.equal(await rt.companion.tick(), "feed: bread to Friend");
+    assert.match(await tool("job_status", { waitSeconds: 30 }), /gave bread×3 to Friend/);
+    world.players[0]!.health = 20;
+
+    // The friend dies: their drops are fetched and brought back.
+    world.players[0]!.lastDeath = { x: 12, y: 64, z: 6, dimension: "minecraft:overworld" };
+    world.drops.push({ uuid: "drop-1", id: "minecraft:diamond", count: 3, x: 12.5, y: 64, z: 6.5, fall: 0 });
+    assert.equal(await rt.companion.tick(), "death: Friend's things @ 12 64 6");
+    assert.match(await tool("job_status", { waitSeconds: 40 }), /companion:death \[done\][\s\S]*gave diamond×3 to Friend/);
+
+    // The routine: once a day at home.
+    chat("Friend", "claude rutin aç");
+    assert.equal(await rt.companion.tick(), "routine on");
+    rt.companion.routineIdleMs = 0;
+    rt.companion.guard = false;
+    await tool("remember", { kind: "place", title: "Home", tags: ["home"], x: 0, y: 64, z: 0 });
+    assert.equal(await rt.companion.tick(), "routine: chores at Home");
+    assert.match(await tool("job_status", { waitSeconds: 40 }), /companion:routine \[done\][\s\S]*farm: [\s\S]*store: /);
+    assert.equal(await rt.companion.tick(), undefined, "once a day");
+  },
+  sort_chests: async ({ world, tool }) => {
+    world.set({ x: 2, y: 64, z: 1 }, "minecraft:chest").containers.set("2,64,1", new Map([[0, { id: "minecraft:raw_iron", count: 5 }], [1, { id: "minecraft:oak_log", count: 10 }]]));
+    assert.match(await tool("sort_chests", { waitSeconds: 20 }), /\[failed\][\s\S]*only 1 chest/);
+    world.set({ x: 2, y: 64, z: 3 }, "minecraft:chest").containers.set("2,64,3", new Map([[0, { id: "minecraft:oak_planks", count: 20 }], [1, { id: "minecraft:diamond", count: 1 }]]));
+    world.set({ x: 4, y: 64, z: 1 }, "minecraft:barrel");
+    const out = await tool("sort_chests", { waitSeconds: 50 });
+    assert.match(out, /\[done\][\s\S]*sorted (raw_iron×5 diamond×1|diamond×1 raw_iron×5) into their boxes/);
+    const ids = (k: string) => [...(world.containers.get(k)?.values() ?? [])].map((i) => i.id).sort();
+    assert.deepEqual(ids("2,64,1"), ["minecraft:oak_log"]);
+    assert.deepEqual(ids("2,64,3"), ["minecraft:oak_planks"]);
+    assert.deepEqual(ids("4,64,1"), ["minecraft:diamond", "minecraft:raw_iron"], "the empty barrel became the ores box");
+    assert.match(await tool("sort_chests", { waitSeconds: 30 }), /already sorted: ores @ 4 64 1; wood @ 2 64 1; wood @ 2 64 3/);
+  },
+  mine_trips: async ({ world, rt, tool }) => {
+    assert.match(await tool("mine_trips", { waitSeconds: 20 }), /\[failed\][\s\S]*no remembered home/);
+    await tool("remember", { kind: "place", title: "Home", tags: ["base"], x: 0, y: 64, z: 0 });
+    world.give("minecraft:stone_pickaxe", 1, 0).give("minecraft:torch", 8, 1).give("minecraft:cobblestone", 16, 2);
+    const out = await tool("mine_trips", { trips: 1, y: 64, minutes: 2, branches: 1, waitSeconds: 50 });
+    assert.match(out, /\[done\][\s\S]*trip 1: done: 1 pair of 12m branches/);
+    assert.match(out, /mine entrance @ 32 64 0 \(32m from Home\)/);
+    assert.ok(Math.hypot(world.player.x, world.player.z) < 6, "back home");
+    assert.ok(rt.memory.recall("sp:test", { tags: ["mine"] }).length > 0);
+  },
+  trade_villager: async ({ world, rt, tool }) => {
+    assert.match(await tool("trade_villager", { waitSeconds: 20 }), /\[failed\][\s\S]*no villager within 32m/);
+    world.mobs.push({ uuid: "v-1", type: "minecraft:villager", kind: "passive", x: 4, y: 64, z: 0.5, health: 20 });
+    world.offers.set("v-1", [
+      { costA: { id: "minecraft:wheat", count: 20 }, result: { id: "minecraft:emerald", count: 1 }, uses: 0, maxUses: 2 },
+      { costA: { id: "minecraft:emerald", count: 1 }, result: { id: "minecraft:bread", count: 6 }, uses: 0, maxUses: 5 },
+    ]);
+    const looked = await tool("trade_villager", { waitSeconds: 20 });
+    assert.match(looked, /\[done\][\s\S]*looked at 1 trader[\s\S]*20 wheat → 1 emerald; 1 emerald → 6 bread/);
+    assert.ok(rt.memory.recall("sp:test", { tags: ["villager"] }).length > 0, "remembered");
+    world.give("minecraft:wheat", 50, 3);
+    assert.match(await tool("trade_villager", { want: "emerald", waitSeconds: 20 }), /\[done\][\s\S]*traded 2 times, got emerald×2/);
+    assert.equal(world.count("minecraft:wheat"), 10);
+    assert.match(await tool("trade_villager", { want: "diamond", waitSeconds: 20 }), /\[failed\][\s\S]*no trade for diamond/);
+  },
+  nether_trip: async ({ world, tool }) => {
+    assert.match(await tool("nether_trip", { waitSeconds: 20 }), /\[failed\][\s\S]*no flint_and_steel/);
+    world.give("minecraft:flint_and_steel", 1, 0).give("minecraft:obsidian", 5, 1);
+    assert.match(await tool("nether_trip", { waitSeconds: 20 }), /\[failed\][\s\S]*building one takes 10 obsidian[\s\S]*have 5 obsidian/);
+    world.player.health = 10;
+    assert.match(await tool("nether_trip", { waitSeconds: 20 }), /\[failed\][\s\S]*too low for the Nether/);
+  },
   store_items: async ({ world, tool }) => {
     world.give("minecraft:raw_iron", 4, 0).give("minecraft:stone_pickaxe", 1, 1).give("minecraft:bread", 3, 2).give("minecraft:string", 2, 20);
     world.give("minecraft:cobblestone", 64, 3).give("minecraft:cobblestone", 30, 4);

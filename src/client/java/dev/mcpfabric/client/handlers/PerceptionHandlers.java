@@ -341,6 +341,7 @@ public final class PerceptionHandlers {
 			o.addProperty("y", e.getY());
 			o.addProperty("z", e.getZ());
 			o.addProperty("distance", Math.sqrt(e.distanceToSqr(player)));
+			if (e instanceof Player named) o.addProperty("name", named.getName().getString());
 			if (e instanceof LivingEntity living) {
 				o.addProperty("health", living.getHealth());
 				if (living.isBaby()) o.addProperty("baby", true);

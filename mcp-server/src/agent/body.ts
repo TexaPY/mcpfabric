@@ -94,6 +94,8 @@ export interface NearbyEntity extends Pos {
   type: string;
   kind: "item" | "player" | "hostile" | "passive" | "display" | "other";
   distance: number;
+  /** A player's name. */
+  name?: string;
   health?: number;
   /** Not grown up; missing on adults and with an older mod. */
   baby?: boolean;
@@ -143,6 +145,32 @@ export interface ContainerState {
   /** Number of menu slots that belong to the container (not the player inventory). */
   size: number;
   slots: SlotItem[];
+  /** A villager's trades, when its trading screen is open. */
+  offers?: TradeOffer[];
+  merchantLevel?: number;
+}
+
+export interface TradeOffer {
+  index: number;
+  costA: { id: string; count: number };
+  costB?: { id: string; count: number };
+  result: { id: string; count: number };
+  uses: number;
+  maxUses: number;
+  outOfStock?: boolean;
+}
+
+/** Another player as the server sees them (needs the integrated or a dedicated server). */
+export interface PlayerInfo extends Pos {
+  name: string;
+  uuid: string;
+  dimension: string;
+  health: number;
+  maxHealth: number;
+  food: number;
+  gameMode: string;
+  dead?: boolean;
+  lastDeath?: Pos & { dimension: string };
 }
 
 export interface Recipe {
@@ -348,6 +376,21 @@ export class Body {
 
   containerTransfer(direction: "take" | "put", item?: string, count?: number): Promise<{ moved: Record<string, number> }> {
     return this.bridge.call("container.transfer", { direction, item, count });
+  }
+
+  /** Pick a trade on the open villager screen: its price moves into the two input slots. */
+  selectTrade(index: number): Promise<ContainerState> {
+    return this.bridge.call("container.selectTrade", { index });
+  }
+
+  /** Server view of a player by name; rejects when they are not online or there is no server. */
+  player(name: string): Promise<PlayerInfo> {
+    return this.bridge.call("players.get", { player: name });
+  }
+
+  /** Say something in chat as this player. */
+  say(message: string): Promise<unknown> {
+    return this.bridge.call("chat.send", { message });
   }
 
   containerClose(): Promise<unknown> {

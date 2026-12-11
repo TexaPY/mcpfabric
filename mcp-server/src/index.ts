@@ -26,7 +26,7 @@ import { SupervisedSession } from "./supervised.js";
 import { markUntrusted, UNTRUSTED_INSTRUCTIONS } from "./untrusted.js";
 import { Channel, CHANNEL_CAPABILITY, CHANNEL_INSTRUCTIONS, CHANNEL_NOTIFICATION } from "./channel.js";
 import { AgentRuntime, AgentStores, defaultDbPath } from "./agent/runtime.js";
-import { AGENT_TOOLS, AgentSession } from "./agent/tools.js";
+import { AGENT_TOOLS, AgentSession, listenPrefixes } from "./agent/tools.js";
 import { SCRIPT_TOOLS, ScriptHost } from "./script/tools.js";
 import { registerDashboard } from "./dashboard/register.js";
 import { Fleet, splitClient, withClient, type Member } from "./fleet.js";
@@ -454,6 +454,17 @@ async function main(): Promise<void> {
       runtime = newRuntime(bridge);
       log(`agent runtime ready (memory: ${dbPath}, opened on first use)`);
       runtime.idleGuard.nightHome = cfg.nightHome;
+      if (cfg.owner) {
+        runtime.companion.configure({
+          owner: cfg.owner,
+          prefixes: listenPrefixes().filter((p) => p !== "@ai").concat("@ai"),
+          lang: cfg.companionLang,
+          guard: cfg.bodyguard,
+          routine: cfg.routine,
+        });
+        runtime.companion.start();
+        log(`companion on for ${cfg.owner}: their chat commands, bodyguard ${cfg.bodyguard ? "on" : "off"}, routine ${cfg.routine ? "on" : "off"}`);
+      }
       if (cfg.idleGuard) {
         runtime.idleGuard.start();
         log("idle guard on: the player defends itself and comes up for air between jobs");

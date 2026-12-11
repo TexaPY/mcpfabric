@@ -152,6 +152,8 @@ async function chase(rt: AgentRuntime, ctx: JobContext, target: NearbyEntity, de
 export interface FollowOptions {
   /** Entity type to follow: the nearest one. */
   target?: string;
+  /** Only the player with this name. */
+  name?: string;
   /** How close to stay. */
   keep?: number;
   seconds?: number;
@@ -161,11 +163,11 @@ export interface FollowOptions {
 /** Stay near a player (or another entity) while it moves about, defending and feeding itself. */
 export async function follow(rt: AgentRuntime, ctx: JobContext, opts: FollowOptions = {}): Promise<string> {
   const type = fullId(opts.target ?? "player");
-  const name = shortId(type);
+  const name = opts.name ?? shortId(type);
   const keep = opts.keep ?? 3;
   const until = Date.now() + (opts.seconds ?? 300) * 1000;
   const kinds: NearbyEntity["kind"][] = type === "minecraft:player" ? ["player"] : ["passive", "hostile"];
-  const first = (await rt.body.entities(48, kinds)).find((e) => e.type === type);
+  const first = (await rt.body.entities(48, kinds)).find((e) => e.type === type && (opts.name === undefined || e.name === opts.name));
   if (!first) throw new JobFailure(`no ${name} within 48m to follow`);
   const guard = new Guard(rt, ctx);
   let goal: Pos | undefined;
@@ -399,11 +401,12 @@ export async function standGuard(rt: AgentRuntime, ctx: JobContext, opts: { seco
  * then step back so the drops are theirs to pick up (a job that walks over them would take them back).
  * The view is turned a moment before each throw: the server throws along the last rotation it heard.
  */
-export async function giveItems(rt: AgentRuntime, ctx: JobContext, items: string[], count?: number): Promise<string> {
+export async function giveItems(rt: AgentRuntime, ctx: JobContext, items: string[], count?: number, toName?: string): Promise<string> {
   const want = new Set(items.map(fullId));
-  const nearestPlayer = async () => (await rt.body.entities(48, ["player"])).sort((a, b) => a.distance - b.distance)[0];
+  const nearestPlayer = async () =>
+    (await rt.body.entities(48, ["player"])).filter((e) => toName === undefined || e.name === toName).sort((a, b) => a.distance - b.distance)[0];
   let to = await nearestPlayer();
-  if (!to) throw new JobFailure("no player within 48m to give items to");
+  if (!to) throw new JobFailure(toName ? `${toName} is not within 48m` : "no player within 48m to give items to");
   const inv = await rt.body.inventory();
   const slots = [...inv.hotbar, ...inv.main].filter((it) => want.has(it.id));
   if (!slots.length) throw new JobFailure(`none of ${items.map(shortId).join(", ")} in the inventory`);
@@ -435,5 +438,5 @@ export async function giveItems(rt: AgentRuntime, ctx: JobContext, items: string
   await rt.body.setInput({ back: true });
   await ctx.sleep(700);
   await rt.body.stopMoving();
-  return `gave ${fmtItems(given, 20)} to the player @ ${fmtPos(to)}`;
+  return `gave ${fmtItems(given, 20)} to ${toName ?? "the player"} @ ${fmtPos(to)}`;
 }

@@ -21,6 +21,8 @@ import {
   waitNavigation,
 } from "./skills.js";
 import { Guard, isFood, vitals, waitFor } from "./survival.js";
+import { branchMine } from "./mining.js";
+import type { Memory } from "./memory.js";
 
 const key = (p: Pos) => `${p.x},${p.y},${p.z}`;
 const allItems = async (rt: AgentRuntime): Promise<InvItem[]> => {
@@ -413,4 +415,243 @@ export async function breed(rt: AgentRuntime, ctx: JobContext, opts: { animal: s
   await waitFor(ctx, async () => (await babies()) >= expected, 15_000, 500);
   const born = (await babies()) - had;
   return born > 0 ? `fed ${fed} ${name}: ${born} born` : `fed ${fed} ${name}; they have not found each other yet`;
+}
+
+// ----- sorting ----------------------------------------------------------------------------------
+
+/** What a sorted base keeps together, checked in this order; the rest is "misc". */
+const SORT_GROUPS: [string, (id: string) => boolean][] = [
+  ["tools", (id) => /_(pickaxe|axe|shovel|hoe|sword|helmet|chestplate|leggings|boots)$|:(bow|crossbow|shield|fishing_rod|shears|flint_and_steel|trident|mace|elytra|compass|clock|bucket|\w+_bucket)$/.test(id)],
+  ["food", (id) => isFood(id) || /:(wheat|\w+_seeds|carrot|potato|beetroot|sugar_cane|sugar|egg|melon_slice|pumpkin|cocoa_beans|sweet_berries|milk_bucket)$/.test(id)],
+  ["ores", (id) => /:(raw_\w+|\w+_ingot|\w+_nugget|diamond|emerald|coal|charcoal|redstone|lapis_lazuli|quartz|amethyst_shard|netherite_scrap|\w+_ore|\w+_block_of_\w+)$/.test(id)],
+  ["mob drops", (id) => /:(rotten_flesh|bone|bone_meal|string|spider_eye|gunpowder|arrow|leather|feather|ender_pearl|slime_ball|blaze_rod|phantom_membrane|ink_sac|rabbit_hide|\w+_wool)$/.test(id)],
+  ["wood", (id) => /:(oak|spruce|birch|jungle|acacia|dark_oak|mangrove|cherry|pale_oak|bamboo|crimson|warped)_\w+$|:(stick|\w+_log|\w+_planks)$/.test(id)],
+  ["stone", (id) => /:(cobblestone|stone|cobbled_deepslate|deepslate|granite|diorite|andesite|tuff|calcite|blackstone|basalt|netherrack|smooth_stone|\w*sandstone|obsidian|flint|\w*stone_bricks|(cobble|polished_)?\w*stone_(slab|stairs|wall))$/.test(id)],
+  ["earth", (id) => /:(dirt|coarse_dirt|grass_block|sand|red_sand|gravel|clay_ball|clay|mud|snowball|rooted_dirt|podzol|moss_block)$/.test(id)],
+];
+
+export function sortGroup(id: string): string {
+  return SORT_GROUPS.find(([, test]) => test(fullId(id)))?.[0] ?? "misc";
+}
+
+interface Box {
+  pos: Pos;
+  size: number;
+  items: Record<string, number>;
+  /** Number of used slots. */
+  used: number;
+  group?: string;
+}
+
+const freeSlots = async (rt: AgentRuntime): Promise<number> => 36 - (await allItems(rt)).length;
+
+/**
+ * Sort the chests and barrels around by kind: each one gets the group most of its items belong to
+ * (wood, stone, ores, food, tools, mob drops, earth, misc), empty ones are given to groups that
+ * have none, and every item that sits in the wrong one is carried to its own.
+ */
+export async function sortChests(rt: AgentRuntime, ctx: JobContext, opts: { radius?: number } = {}): Promise<string> {
+  const radius = opts.radius ?? 16;
+  await vitals(rt, ctx, 6);
+  const world = await rt.world();
+  const { scan, at } = await rt.observe({ radius: Math.ceil(radius / 16) + 1 });
+  const spots = scan.pois.filter((p) => STORAGE.test(p.id) && distance(p, at) <= radius).sort((a, b) => distance(a, at) - distance(b, at));
+  if (spots.length < 2) throw new JobFailure(`only ${spots.length} chest or barrel within ${radius}m: nothing to sort between`);
+  if ((await freeSlots(rt)) < 3) throw new JobFailure("the bag is (nearly) full: store_items first");
+
+  const boxes: Box[] = [];
+  const seen = new Set<string>();
+  let visits = 0;
+  /** Open a box, run `work` with its state, write down what is in it afterwards. */
+  const withBox = async (pos: Pos, work: (st: ContainerState) => Promise<void>): Promise<ContainerState | undefined> => {
+    ctx.checkpoint();
+    visits++;
+    if (!(await approach(rt, ctx, pos))) return undefined;
+    let opened: Awaited<ReturnType<typeof openContainerAt>>;
+    try {
+      opened = await openContainerAt(rt, ctx, pos);
+    } catch (err) {
+      if (!(err instanceof JobFailure)) throw err;
+      return undefined;
+    }
+    await work(opened.state);
+    const now = await rt.body.containerState();
+    recordContainer(rt, world, { dim: at.dim, ...pos }, opened.probe.id!, now);
+    await rt.body.containerClose();
+    return now;
+  };
+  const note = (box: Box, st: ContainerState) => {
+    box.size = st.size;
+    box.items = containerItems(st);
+    box.used = st.slots.length;
+  };
+
+  // Look into every box once.
+  for (const spot of spots.slice(0, 16)) {
+    const pos = { x: spot.x, y: spot.y, z: spot.z };
+    if (seen.has(key(pos))) continue;
+    seen.add(key(pos));
+    ctx.progress(`looking into ${shortId(spot.id)} @ ${fmtPos(pos)}`);
+    const box: Box = { pos, size: 27, items: {}, used: 0 };
+    const st = await withBox(pos, async () => {});
+    if (!st) continue;
+    note(box, st);
+    boxes.push(box);
+    if (st.size > 27) for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) seen.add(key({ x: pos.x + dx, y: pos.y, z: pos.z + dz }));
+  }
+  if (boxes.length < 2) throw new JobFailure("could not open two containers to sort between");
+
+  // Each box with items belongs to the group most of its items are in.
+  for (const box of boxes) {
+    const by: Record<string, number> = {};
+    for (const [id, n] of Object.entries(box.items)) by[sortGroup(id)] = (by[sortGroup(id)] ?? 0) + n;
+    box.group = Object.entries(by).sort((a, b) => b[1] - a[1])[0]?.[0];
+  }
+  const needed = new Set(boxes.flatMap((b) => Object.keys(b.items).map(sortGroup)));
+  const targetFor = (group: string): Box | undefined => {
+    const own = boxes.filter((b) => b.group === group && b.used < b.size).sort((a, b) => distance(a.pos, at) - distance(b.pos, at))[0];
+    if (own) return own;
+    const empty = boxes.find((b) => b.group === undefined);
+    if (empty) {
+      empty.group = group;
+      ctx.log(`the empty box @ ${fmtPos(empty.pos)} is now for ${group}`);
+      return empty;
+    }
+    return boxes.filter((b) => b.group === "misc" && b.used < b.size)[0] ?? boxes.filter((b) => b.used < b.size).sort((a, b) => a.used / a.size - b.used / b.size)[0];
+  };
+  // Groups with no box of their own get an empty one first, so misplaced items have somewhere to go.
+  for (const g of needed) if (!boxes.some((b) => b.group === g)) targetFor(g);
+
+  const moved: Record<string, number> = {};
+  let stuck = 0;
+  for (let round = 0; round < 3; round++) {
+    let movedThisRound = 0;
+    for (const box of boxes) {
+      const wrong = () => Object.keys(box.items).filter((id) => sortGroup(id) !== box.group && targetFor(sortGroup(id)) !== box);
+      if (wrong().length === 0 || visits > 80) continue;
+      // Take out what does not belong, as much as the bag holds.
+      const carried = new Map<string, number>();
+      ctx.progress(`taking ${wrong().map(shortId).slice(0, 4).join(", ")} out of the ${box.group} box @ ${fmtPos(box.pos)}`);
+      const st = await withBox(box.pos, async (open) => {
+        const ids = new Set(wrong());
+        for (const s of open.slots) {
+          if (!ids.has(s.id) || (await freeSlots(rt)) <= 2) continue;
+          const before = (await rt.body.itemCounts())[s.id] ?? 0;
+          await rt.body.containerClick(s.slot, "quick_move");
+          const got = ((await rt.body.itemCounts())[s.id] ?? 0) - before;
+          if (got > 0) carried.set(s.id, (carried.get(s.id) ?? 0) + got);
+        }
+      });
+      if (st) note(box, st);
+      // Carry each group to its box.
+      const groups = new Set([...carried.keys()].map(sortGroup));
+      for (const g of groups) {
+        const target = targetFor(g);
+        if (!target || target === box) continue;
+        ctx.progress(`carrying ${g} to the box @ ${fmtPos(target.pos)}`);
+        const st2 = await withBox(target.pos, async (open) => {
+          const stacks = (await allItems(rt)).filter((s) => sortGroup(s.id) === g && (carried.get(s.id) ?? 0) > 0);
+          const got = await deposit(rt, ctx, open.size, stacks);
+          for (const [id, n] of Object.entries(got)) {
+            carried.set(id, Math.max(0, (carried.get(id) ?? 0) - n));
+            moved[id] = (moved[id] ?? 0) + n;
+            movedThisRound += n;
+          }
+        });
+        if (st2) note(target, st2);
+      }
+      // What found no room goes back where it was.
+      const left = [...carried].filter(([, n]) => n > 0);
+      if (left.length > 0) {
+        stuck += left.length;
+        const st3 = await withBox(box.pos, async (open) => {
+          await deposit(rt, ctx, open.size, (await allItems(rt)).filter((s) => (carried.get(s.id) ?? 0) > 0));
+        });
+        if (st3) note(box, st3);
+      }
+    }
+    if (movedThisRound === 0) break;
+  }
+  const layout = boxes.filter((b) => b.group).map((b) => `${b.group} @ ${fmtPos(b.pos)}`).join("; ");
+  if (Object.keys(moved).length === 0) return `already sorted: ${layout}`;
+  return `sorted ${fmtItems(moved, 30)} into their boxes: ${layout}${stuck > 0 ? `; ${stuck} kind${stuck === 1 ? "" : "s"} had no room and stayed` : ""}`;
+}
+
+// ----- home and mining trips --------------------------------------------------------------------
+
+/** The nearest memory tagged home or base in this dimension, within `range`. */
+export async function findHome(rt: AgentRuntime, near: Pos & { dimension: string }, range = 1500): Promise<Memory | undefined> {
+  const world = await rt.world();
+  return rt.memory
+    .recall(world, { near: { x: near.x, y: near.y, z: near.z, dim: near.dimension }, radius: range, limit: 100 })
+    .filter((s) => s.memory.pos && (s.memory.tags.includes("home") || s.memory.tags.includes("base")))
+    .sort((a, b) => (a.distance ?? Infinity) - (b.distance ?? Infinity))[0]?.memory;
+}
+
+/** A mine is dug at least this far from home: a staircase down must not start in the house. */
+const MINE_AWAY = 28;
+
+export interface MineTripOptions {
+  trips?: number;
+  /** Level of the tunnels. */
+  y?: number;
+  /** Time underground per trip. */
+  minutes?: number;
+  /** Pairs of side branches per trip. */
+  branches?: number;
+}
+
+/**
+ * Go mining and come back: a branch mine at the base's mine entrance (made once, away from the
+ * house), back home when the time is up or the bag is full, everything stored, then down again.
+ */
+export async function mineTrips(rt: AgentRuntime, ctx: JobContext, opts: MineTripOptions = {}): Promise<string> {
+  const trips = opts.trips ?? 2;
+  const self = await vitals(rt, ctx, 12);
+  const world = await rt.world();
+  const home = await findHome(rt, self);
+  if (!home?.pos) throw new JobFailure("no remembered home or base to come back to (remember one with the tag base)");
+  const base = home.pos;
+  // The entrance: a remembered one, else here when far enough from home, else a spot away from it.
+  let entrance = rt.memory
+    .recall(world, { near: base, radius: 200, limit: 50 })
+    .find((s) => s.memory.pos && s.memory.tags.includes("mine"))?.memory.pos;
+  if (!entrance) {
+    const away = distance(self, base);
+    const dx = away > 1 ? (self.x - base.x) / away : 1;
+    const dz = away > 1 ? (self.z - base.z) / away : 0;
+    const at = away >= MINE_AWAY ? self : { x: base.x + dx * (MINE_AWAY + 4), y: base.y, z: base.z + dz * (MINE_AWAY + 4) };
+    entrance = { dim: base.dim, x: Math.floor(at.x), y: Math.floor(at.y), z: Math.floor(at.z) };
+    rt.memory.add(world, { kind: "place", title: "mine entrance", tags: ["mine"], pos: entrance, importance: 0.6 });
+    ctx.log(`mine entrance @ ${fmtPos(entrance)} (${Math.round(distance(entrance, base))}m from ${home.title})`);
+  }
+  const before = await rt.body.itemCounts();
+  const lines: string[] = [];
+  for (let trip = 1; trip <= trips; trip++) {
+    ctx.checkpoint();
+    const now = await vitals(rt, ctx, 12);
+    if (now.health < 12) {
+      lines.push(`stopped before trip ${trip}: health ${now.health}/20`);
+      break;
+    }
+    ctx.progress(`trip ${trip}/${trips}: to the mine @ ${fmtPos(entrance)}`);
+    await travel(rt, ctx, entrance, { reach: 2 });
+    try {
+      const r = await branchMine(rt, ctx, { y: opts.y, maxSeconds: Math.round((opts.minutes ?? 8) * 60), branches: opts.branches ?? 8 });
+      lines.push(`trip ${trip}: ${r}`);
+    } catch (err) {
+      if (!(err instanceof JobFailure)) throw err;
+      lines.push(`trip ${trip}: ${err.message}`);
+    }
+    ctx.progress(`trip ${trip}/${trips}: home to store`);
+    await travel(rt, ctx, base, { reach: 4 });
+    try {
+      lines.push(`  ${await store(rt, ctx, {})}`);
+    } catch (err) {
+      if (!(err instanceof JobFailure)) throw err;
+      lines.push(`  storing: ${err.message}`);
+    }
+  }
+  const mined = itemDelta(before, await rt.body.itemCounts());
+  return `${lines.join("\n")}${Object.keys(mined).length ? `\nstill carrying ${fmtItems(mined, 20)}` : ""}`;
 }

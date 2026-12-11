@@ -35,6 +35,14 @@ export interface ServerConfig {
   idleGuard: boolean;
   /** With the idle guard: go home and sleep when left idle at night (MCPFABRIC_NIGHT_HOME). */
   nightHome: boolean;
+  /** The friend the player plays alongside: their chat commands are obeyed (MCPFABRIC_OWNER). */
+  owner?: string;
+  /** Language of the companion's chat answers. */
+  companionLang: "tr" | "en";
+  /** Fight what comes near the owner, feed and follow them (MCPFABRIC_BODYGUARD). */
+  bodyguard: boolean;
+  /** Daily chores at home (MCPFABRIC_ROUTINE). */
+  routine: boolean;
   /** Tool groups to serve (MCPFABRIC_TOOLSETS); all of them by default. */
   toolsets: Set<string>;
 }
@@ -90,6 +98,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     scripts: !/^(0|false|off|no)$/i.test(env.MCPFABRIC_SCRIPTS ?? ""),
     idleGuard: on(env.MCPFABRIC_IDLE_GUARD),
     nightHome: on(env.MCPFABRIC_NIGHT_HOME),
+    owner: env.MCPFABRIC_OWNER?.trim() || undefined,
+    companionLang: /^tr/i.test(env.MCPFABRIC_LANG ?? "") ? "tr" : "en",
+    bodyguard: on(env.MCPFABRIC_BODYGUARD),
+    routine: on(env.MCPFABRIC_ROUTINE),
     toolsets: parseToolsets(env.MCPFABRIC_TOOLSETS),
   };
 }

@@ -27,7 +27,9 @@ import { ACT, OVERWRITE, READ, STEER, WRITE, type ToolAnnotations } from "../too
 import { describe, facing, relative } from "./egocentric.js";
 import { formatGoalTree, GOAL_STATUSES, isOpen } from "./goals.js";
 import { formatJob, JobFailure, type JobContext } from "./jobs.js";
-import { breed, farm, fetchItem, store } from "./homestead.js";
+import { breed, farm, fetchItem, mineTrips, sortChests, store } from "./homestead.js";
+import { netherTrip } from "./nether.js";
+import { trade } from "./trade.js";
 import { listen, type Hearing } from "./listen.js";
 import { formatMemory, MEMORY_KINDS, MEMORY_STATUSES, SentLedger, type Memory, type MemoryKind } from "./memory.js";
 import { branchMine, climbOut, mineTunnel } from "./mining.js";
@@ -1046,12 +1048,13 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     inputSchema: {
       items: z.array(z.string()).min(1).max(36).describe('Item ids, e.g. ["iron_ingot","bread"].'),
       count: z.number().int().min(1).max(2304).optional(),
+      to: z.string().max(40).optional().describe("Only this player, by name; default the nearest one."),
     },
     annotations: WRITE,
     job: async (rt, args) => ({
       kind: "give",
-      summary: `${args.items.join(", ")} to the player`,
-      run: (ctx) => giveItems(rt, ctx, args.items, args.count),
+      summary: `${args.items.join(", ")} to ${args.to ?? "the player"}`,
+      run: (ctx) => giveItems(rt, ctx, args.items, args.count, args.to),
     }),
   }),
   jobTool({
@@ -1085,6 +1088,64 @@ export const AGENT_TOOLS: AgentToolDef[] = [
       kind: "fetch",
       summary: `${args.count}× ${shortId(fullId(args.item))}`,
       run: (ctx) => fetchItem(rt, ctx, { item: args.item, count: args.count, radius: args.radius }),
+    }),
+  }),
+  jobTool({
+    name: "sort_chests",
+    title: "Sort the chests (job)",
+    description:
+      "Background job: open the chests and barrels around, give each one a kind (wood, stone, ores, food, tools, mob drops, earth, misc) by what most of it holds, hand empty ones to kinds that have none, and carry every item that is in the wrong one to its own. Remembers what each holds afterwards.",
+    inputSchema: { radius: z.number().int().min(4).max(32).optional().default(16) },
+    annotations: WRITE,
+    job: async (rt, args) => ({ kind: "sort", summary: `within ${args.radius}m`, run: (ctx) => sortChests(rt, ctx, { radius: args.radius }) }),
+  }),
+  jobTool({
+    name: "mine_trips",
+    title: "Mining trips from home (job)",
+    description:
+      "Background job: walk to the base's mine entrance (made once, 30 blocks from the remembered home so the stairs never start in the house), branch mine for the given minutes, walk home, put everything away, and go again. Needs a memory tagged home or base.",
+    inputSchema: {
+      trips: z.number().int().min(1).max(5).optional().default(2),
+      y: z.number().int().min(-60).max(100).optional().describe("Level of the tunnels; default the branch miner's (diamond level)."),
+      minutes: z.number().min(2).max(20).optional().default(8).describe("Time underground per trip."),
+      branches: z.number().int().min(1).max(12).optional().default(8).describe("Pairs of side branches per trip."),
+    },
+    annotations: WRITE,
+    job: async (rt, args) => ({ kind: "mine trips", summary: `${args.trips}× ${args.minutes} min`, run: (ctx) => mineTrips(rt, ctx, { trips: args.trips, y: args.y, minutes: args.minutes, branches: args.branches }) }),
+  }),
+  jobTool({
+    name: "trade_villager",
+    title: "Trade with villagers (job)",
+    description:
+      "Background job: walk to the villagers around and open their trades. Without want or give it only reads every villager's offers and remembers them (tags villager, trade), so recall finds the good ones later. With want (what to get, e.g. emerald or enchanted_book) and/or give (what to pay with, e.g. wheat) it runs the matching trades up to times, while the bag can pay.",
+    inputSchema: {
+      want: z.string().optional(),
+      give: z.string().optional(),
+      times: z.number().int().min(1).max(64).optional(),
+      radius: z.number().int().min(4).max(48).optional().default(32),
+    },
+    annotations: WRITE,
+    job: async (rt, args) => ({
+      kind: "trade",
+      summary: args.want || args.give ? [args.give && `pay ${args.give}`, args.want && `get ${args.want}`].filter(Boolean).join(", ") : "read the offers",
+      run: (ctx) => trade(rt, ctx, { want: args.want, give: args.give, times: args.times, radius: args.radius }),
+    }),
+  }),
+  jobTool({
+    name: "nether_trip",
+    title: "A short Nether trip (job)",
+    description:
+      "Background job, risky: go through a portal within 64 blocks (or build one: 10 obsidian and 4 cobblestone, or 14 obsidian, and flint_and_steel), gather the blocks asked for near the portal on the other side, and come back through the same portal. Leaves early when health falls below 12; needs full health to start. Remembers both portals.",
+    inputSchema: {
+      collect: z.array(z.string()).max(6).optional().describe('Blocks to gather there; default ["nether_quartz_ore"].'),
+      count: z.number().int().min(1).max(128).optional().default(16),
+      maxSeconds: z.number().int().min(30).max(600).optional().default(240).describe("Time on the other side."),
+    },
+    annotations: WRITE,
+    job: async (rt, args) => ({
+      kind: "nether",
+      summary: `${args.count}× ${(args.collect ?? ["nether_quartz_ore"]).join("/")}`,
+      run: (ctx) => netherTrip(rt, ctx, { collect: args.collect, count: args.count, maxSeconds: args.maxSeconds }),
     }),
   }),
   jobTool({
@@ -1220,6 +1281,29 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   },
 
   // ===== containers ==========================================================================
+  {
+    name: "companion",
+    title: "Play alongside a friend",
+    description:
+      "Set up the companion (MCPFABRIC_OWNER and friends set it at start): the player plays alongside one friend, without a model in the loop. That friend's chat lines starting with your name (the listen prefixes) become jobs: come, follow, stop, go home, sleep, give/bring items (from the bag, the chests, or gathered), collect, go mining, sort the chests, store, farm, trade, nether, guard on/off, routine on/off; in Turkish too (\"claude bana 16 odun getir\"). Other players are never obeyed. guard: fight monsters near the friend, hand them food when hurt, keep close. routine: once a day at home tend the farm, breed animals, store. When the friend dies it fetches their drops and brings them back. Needs the world hosted by this player (LAN) or a server with the mod.",
+    inputSchema: {
+      on: z.boolean(),
+      owner: z.string().max(40).optional().describe("The friend's player name."),
+      guard: z.boolean().optional(),
+      routine: z.boolean().optional(),
+      lang: z.enum(["tr", "en"]).optional().describe("Language of its answers in chat."),
+    },
+    annotations: STEER,
+    run: async (rt, _session, args) => {
+      const c = rt.companion;
+      c.configure({ owner: args.owner, guard: args.guard, routine: args.routine, lang: args.lang, prefixes: listenPrefixes().filter((p) => p !== "@ai").concat("@ai") });
+      if (!args.on) c.stop();
+      else if (!c.owner) return "companion off: say who the friend is (owner)";
+      else c.start();
+      const err = c.lastError;
+      return `companion ${c.on ? `on for ${c.owner}` : "off"}, guard ${c.guard ? "on" : "off"}, routine ${c.routine ? "on" : "off"}, answers in ${c.lang === "tr" ? "Turkish" : "English"}${err ? ` (last round failed: ${err})` : ""}`;
+    },
+  },
   {
     name: "open_container",
     title: "Open a container",

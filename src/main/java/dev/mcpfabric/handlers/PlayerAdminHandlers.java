@@ -146,6 +146,19 @@ public final class PlayerAdminHandlers {
 		o.addProperty("gameMode", p.gameMode.getGameModeForPlayer().getName());
 		o.addProperty("ping", p.connection.latency());
 		o.addProperty("xpLevel", p.experienceLevel);
+		o.addProperty("dead", p.isDeadOrDying());
+		// Where the player died last (the recovery compass target): lets a friend fetch the drops.
+		p.getLastDeathLocation().ifPresent(death -> {
+			JsonObject d = new JsonObject();
+			//? if <1.21.11 {
+			d.addProperty("dimension", death.dimension().location().toString());
+			//?} else
+			/*d.addProperty("dimension", death.dimension().identifier().toString());*/
+			d.addProperty("x", death.pos().getX());
+			d.addProperty("y", death.pos().getY());
+			d.addProperty("z", death.pos().getZ());
+			o.add("lastDeath", d);
+		});
 		return o;
 	}
 

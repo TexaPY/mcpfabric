@@ -399,3 +399,36 @@ test("a tunnel throws away rubble when the inventory is full and goes on", async
   assert.match(out, /\[done\][\s\S]*done: 3m of tunnel/);
   assert.equal(world.count("minecraft:cobblestone") >= 64, true, "a stack kept for pillars");
 });
+
+test("the companion understands its friend's chat, in Turkish and English", async () => {
+  const { parseCommand } = await import("../src/agent/companion.js");
+  const kind = (t: string) => parseCommand(t)?.kind;
+  assert.equal(kind("gel"), "come");
+  assert.equal(kind("Yanıma gel!"), "come");
+  assert.equal(kind("beni takip et"), "follow");
+  assert.equal(kind("dur"), "stop");
+  assert.equal(kind("eve dön"), "home");
+  assert.equal(kind("uyu"), "sleep");
+  assert.deepEqual(parseCommand("beni koru"), { kind: "guard", on: true });
+  assert.deepEqual(parseCommand("korumayı bırak"), { kind: "guard", on: false });
+  assert.deepEqual(parseCommand("rutin kapat"), { kind: "routine", on: false });
+  const give = parseCommand("bana 16 odun getir");
+  assert.ok(give?.kind === "give" && give.count === 16 && give.item.label === "odun" && give.item.match("minecraft:birch_log"));
+  const deste = parseCommand("bir deste taş ver");
+  assert.ok(deste?.kind === "give" && deste.count === 64 && deste.item.fetch === "cobblestone");
+  const dflt = parseCommand("ekmek getir");
+  assert.ok(dflt?.kind === "give" && dflt.count === 8);
+  const en = parseCommand("give me 3 diamond");
+  assert.ok(en?.kind === "give" && en.count === 3 && en.item.fetch === "diamond");
+  const col = parseCommand("32 taş topla");
+  assert.ok(col?.kind === "collect" && col.count === 32 && col.item.collect?.includes("stone"));
+  assert.equal(parseCommand("elmas topla"), undefined, "diamonds are not gathered blindly");
+  assert.equal(kind("madene git"), "mine");
+  assert.equal(kind("sandıkları düzenle"), "sort");
+  assert.equal(kind("tarlaya bak"), "farm");
+  assert.equal(kind("nether'a git"), "nether");
+  const tr = parseCommand("takas zümrüt için");
+  assert.ok(tr?.kind === "trade" && tr.want?.fetch === "emerald");
+  assert.equal(kind("takas"), "trade");
+  assert.equal(parseCommand("nasılsın"), undefined);
+});
