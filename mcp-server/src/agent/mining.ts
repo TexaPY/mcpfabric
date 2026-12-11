@@ -71,8 +71,13 @@ export async function mineTunnel(rt: AgentRuntime, ctx: JobContext, opts: MineOp
       break;
     }
     if ((await free()) === 0) {
-      why = "the inventory is full";
-      break;
+      // Rubble first: throw away the common stone (keeping a stack for pillars and gaps).
+      const thrown = await dropRubble(rt);
+      if (thrown) ctx.log(`inventory full: threw away ${thrown}`);
+      if (!thrown || (await free()) === 0) {
+        why = "the inventory is full";
+        break;
+      }
     }
     await guard.check();
     await vitals(rt, ctx, 8);
@@ -128,6 +133,31 @@ export async function mineTunnel(rt: AgentRuntime, ctx: JobContext, opts: MineOp
   }
   const gained = itemDelta(before, await rt.body.itemCounts());
   return `${why}: ${dug}m of tunnel at level ${at.y}, its end @ ${fmtPos(at)}, ${torches} torches; ores: ${fmtItems(ores) || "none"}; inventory +${fmtItems(gained, 30) || "nothing"}`;
+}
+
+/** Stone dug out of tunnels that is worth nothing: thrown away when the inventory is full. */
+const RUBBLE = /:(cobbled_deepslate|cobblestone|deepslate|stone|tuff|andesite|diorite|granite|gravel|dirt|netherrack|calcite)$/;
+
+/**
+ * Throw away the rubble stacks behind the player, keeping one stack of cobblestone (or the biggest
+ * rubble) for pillars and floor gaps. Returns what was thrown, or "" when there was nothing to.
+ */
+export async function dropRubble(rt: AgentRuntime): Promise<string> {
+  const inv = await rt.body.inventory();
+  const rubble = [...inv.hotbar, ...inv.main].filter((it) => RUBBLE.test(it.id));
+  if (!rubble.length) return "";
+  const keep = rubble.find((it) => it.id === "minecraft:cobblestone" && it.count >= 32) ?? [...rubble].sort((a, b) => b.count - a.count)[0]!;
+  const thrown: Record<string, number> = {};
+  const self = await rt.body.self();
+  // Throw behind, not into the tunnel ahead where the drops would be picked up again.
+  await rt.body.look({ yaw: self.yaw + 180, pitch: 30 });
+  for (const it of rubble) {
+    if (it === keep) continue;
+    await rt.body.dropSlot(it.slot, true);
+    thrown[it.id] = (thrown[it.id] ?? 0) + it.count;
+  }
+  await rt.body.look({ yaw: self.yaw, pitch: self.pitch });
+  return fmtItems(thrown);
 }
 
 /** Off a tree and onto the ground, where digging makes sense. */
@@ -370,10 +400,55 @@ export async function branchMine(rt: AgentRuntime, ctx: JobContext, opts: Branch
     if (stopped(r)) why = r.split(":")[0]!;
   }
   ctx.progress("walking back to the start");
-  await travel(rt, ctx, { x: Math.floor(start.x), y: Math.floor(start.y), z: Math.floor(start.z) }, { reach: 2 }).catch((err: unknown) => {
+  await travel(rt, ctx, { x: Math.floor(start.x), y: Math.floor(start.y), z: Math.floor(start.z) }, { reach: 2 }).catch(async (err: unknown) => {
     if (!(err instanceof JobFailure)) throw err;
-    ctx.log(`could not walk back: ${err.message}`);
+    // Far below, the way back is too long to find: dig a new staircase up instead.
+    ctx.log(`could not walk back (${err.message}): digging up`);
+    ctx.log(await climbOut(rt, ctx));
   });
   const gained = itemDelta(before, await rt.body.itemCounts());
   return `${why}: ${pairs} pair${pairs === 1 ? "" : "s"} of ${branchLength}m branches every ${spacing} blocks, going ${main}; inventory +${fmtItems(gained, 30) || "nothing"}`;
+}
+
+/**
+ * Dig a staircase up to open sky (or to level `y`): the way out of a mine when no path leads back.
+ * Turns away from water, lava and gravel it cannot clear, like the tunnel does on the way down.
+ */
+export async function climbOut(rt: AgentRuntime, ctx: JobContext, opts: { y?: number; maxSeconds?: number } = {}): Promise<string> {
+  const start = await vitals(rt, ctx, 6);
+  const deadline = Date.now() + (opts.maxSeconds ?? 600) * 1000;
+  await readyTools(rt);
+  const guard = new Guard(rt, ctx);
+  let facing = ORDER.indexOf(nearestDirection(start.yaw));
+  let at = feetOf(start);
+  let turns = 0;
+  let steps = 0;
+  const openSky = async (p: Pos) =>
+    (await rt.body.blocks(Array.from({ length: 24 }, (_, i) => add(p, 0, 2 + i, 0)))).every((b) => b.loaded && (b.air || (b.height ?? 1) === 0) && !FLUID.test(b.id ?? ""));
+  while (opts.y !== undefined ? at.y < opts.y : !(await openSky(at))) {
+    ctx.checkpoint();
+    if (Date.now() > deadline) throw new JobFailure(`time limit reached at level ${at.y}`);
+    await guard.check();
+    await vitals(rt, ctx, 6);
+    at = await backOnLine(rt, ctx, at);
+    ctx.progress(`climbing: level ${at.y}${opts.y !== undefined ? ` of ${opts.y}` : ""}`);
+    const d = DIRECTIONS[ORDER[facing]!];
+    const next = add(at, d.x, 1, d.z);
+    try {
+      // Head room for the jump first, then the step, top down so that gravel falls before we go.
+      for (const cell of [add(at, 0, 2, 0), add(next, 0, 1, 0), next]) await open(rt, ctx, cell, guard);
+      await floorAt(rt, ctx, add(next, 0, -1, 0));
+      await stepTo(rt, ctx, next);
+    } catch (err) {
+      if (!(err instanceof Blocked)) throw err;
+      ctx.log(`${err.message}: turning`);
+      if (++turns > 3) throw new JobFailure(`stuck at level ${at.y}: ${err.message}, and no other way up`);
+      facing = (facing + turns) % 4;
+      continue;
+    }
+    turns = 0;
+    at = next;
+    steps++;
+  }
+  return `climbed ${steps} steps up to ${fmtPos(at)}`;
 }

@@ -199,7 +199,8 @@ export class FakeWorld implements Bridge {
         const onTop = (a.reachRadius ?? 1) < 1;
         p.x = Math.floor(a.x) + (onTop ? 0.5 : 1.5);
         p.z = Math.floor(a.z) + 0.5;
-        p.y = 64;
+        // Stepping onto an exact cell (a stair step) changes level; otherwise stay on the flat ground.
+        p.y = onTop && a.y !== undefined ? Math.floor(a.y) : 64;
         this.navState = "reached";
         // Like vanilla: items are picked up only when the player is right on them.
         for (const d of [...this.drops]) {

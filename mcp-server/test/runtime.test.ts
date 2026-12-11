@@ -376,3 +376,14 @@ test("a job under water swims up for air before it runs out", async () => {
   assert.match(out, /out of breath under water \(air 60\/300\): swimming up/);
   assert.equal(world.player.air, 300);
 });
+
+test("a tunnel throws away rubble when the inventory is full and goes on", async () => {
+  const { world, tool } = setup();
+  world.give("minecraft:stone_pickaxe", 1, 0).give("minecraft:torch", 5, 1).give("minecraft:cobblestone", 64, 2);
+  for (let slot = 3; slot < 36; slot++) world.give("minecraft:cobbled_deepslate", 64, slot);
+  for (let z = 1; z <= 4; z++) for (const y of [64, 65]) world.set({ x: 0, y, z }, "minecraft:stone");
+  const out = await tool("mine_tunnel", { direction: "south", length: 3, comeBack: false, waitSeconds: 50 });
+  assert.match(out, /inventory full: threw away cobbled_deepslate×2112/);
+  assert.match(out, /\[done\][\s\S]*done: 3m of tunnel/);
+  assert.equal(world.count("minecraft:cobblestone") >= 64, true, "a stack kept for pillars");
+});

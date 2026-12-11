@@ -341,6 +341,12 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     assert.equal(world.blocks.get("0,64,8"), "minecraft:stone", "the block next to the lava stays shut");
     assert.ok([...world.blocks.values()].includes("minecraft:torch"), "lit");
   },
+  climb_out: async ({ world, tool }) => {
+    world.give("minecraft:stone_pickaxe", 1, 0).give("minecraft:cobblestone", 16, 1);
+    for (let x = -1; x <= 5; x++) for (let z = -1; z <= 5; z++) for (let y = 64; y <= 70; y++) if (!(x === 0 && z === 0 && y < 66)) world.set({ x, y, z }, "minecraft:stone");
+    const out = await tool("climb_out", { y: 67, waitSeconds: 50 });
+    assert.match(out, /\[done\][\s\S]*climbed 3 steps up to \S+ 67 \S+/);
+  },
   branch_mine: async ({ world, tool }) => {
     world.give("minecraft:stone_pickaxe", 1, 0).give("minecraft:torch", 8, 1).give("minecraft:cobblestone", 16, 2);
     for (let x = -4; x <= 4; x++) for (let z = 1; z <= 9; z++) for (const y of [64, 65]) world.set({ x, y, z }, "minecraft:stone");

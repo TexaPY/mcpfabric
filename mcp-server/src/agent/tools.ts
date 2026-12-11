@@ -30,7 +30,7 @@ import { formatJob, JobFailure, type JobContext } from "./jobs.js";
 import { breed, farm, fetchItem, store } from "./homestead.js";
 import { listen, type Hearing } from "./listen.js";
 import { formatMemory, MEMORY_KINDS, MEMORY_STATUSES, SentLedger, type Memory, type MemoryKind } from "./memory.js";
-import { branchMine, mineTunnel } from "./mining.js";
+import { branchMine, climbOut, mineTunnel } from "./mining.js";
 import { formatObserveReport } from "./observe.js";
 import { flyTo } from "./elytra.js";
 import { equipBest, fight, follow, giveItems, recoverItems, sleepTillMorning, standGuard } from "./chores.js";
@@ -968,6 +968,22 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     inputSchema: {},
     annotations: WRITE,
     job: async (rt) => ({ kind: "recover", summary: "dropped items", run: (ctx) => recoverItems(rt, ctx) }),
+  }),
+  jobTool({
+    name: "climb_out",
+    title: "Dig a staircase up (job)",
+    description:
+      "Background job: dig a staircase up to open sky (or to level y), placing blocks where a step is missing and turning away from water and lava. The way out of a mine or a cave when no path leads back.",
+    inputSchema: {
+      y: z.number().int().min(-64).max(320).optional().describe("Stop at this level instead of at open sky."),
+      maxSeconds: z.number().int().min(30).max(1800).optional().default(600),
+    },
+    annotations: WRITE,
+    job: async (rt, args) => ({
+      kind: "climb",
+      summary: args.y !== undefined ? `up to level ${args.y}` : "up to the sky",
+      run: (ctx) => climbOut(rt, ctx, args),
+    }),
   }),
   jobTool({
     name: "branch_mine",
