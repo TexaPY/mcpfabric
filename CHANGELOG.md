@@ -7,6 +7,7 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- Minecraft 26.4 support. Fabric only; needs Fabric Loader 0.20.1 or newer.
 - New jobs around the base: `recover_items`, `store_items`, `fetch_item`, `tend_farm`, `breed_animals`,
   `mine_tunnel` and `stand_guard`.
 - `listen_to_player`: wait for the player to write to the AI in the game chat, with any MCP client.
