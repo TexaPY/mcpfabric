@@ -163,6 +163,9 @@ function noRouteHint(moves: Required<NavMoves>): string {
 }
 
 /** Walk to `target` in segments, re-planning around obstacles. */
+/** Blocks around a remembered base (a memory tagged "base" or "home") where travel does not dig. */
+const BASE_CARE = 24;
+
 export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { dim?: string }, opts: TravelOptions = {}): Promise<string> {
   const reach = opts.reach ?? 2;
   const minHealth = opts.minHealth ?? 6;
@@ -171,7 +174,13 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
   if (target.dim && target.dim !== first.dimension) {
     throw new JobFailure(`target is in ${target.dim} but you are in ${first.dimension}; use a portal first`);
   }
-  const moves = navMoves(opts);
+  let moves = navMoves(opts);
+  // Around a base, walk through doors instead of through walls: no digging or pillaring there
+  // unless the caller asked for it (a job once dug its way out of the house through a window).
+  const nearBase = (p: Pos) =>
+    rt.memory.inBox(world, first.dimension, p.x - BASE_CARE, p.x + BASE_CARE, p.z - BASE_CARE, p.z + BASE_CARE).some((m) => m.tags.includes("base") || m.tags.includes("home"));
+  let careful = opts.allowDig === undefined && (nearBase(first) || nearBase(target));
+  if (careful) moves = { ...moves, allowDig: false, allowPillar: opts.allowPillar ?? false };
   let failures = 0;
   let segments = 0;
   for (let i = 0; i < 300; i++) {
@@ -196,6 +205,14 @@ export async function travel(rt: AgentRuntime, ctx: JobContext, target: Pos & { 
     if (!started) {
       failures++;
       ctx.log(`no path from ${fmtPos(self)} (${candidates.length} waypoints tried)`);
+      if (failures >= 3 && careful) {
+        // No way without digging after all: dig, rather than give up.
+        careful = false;
+        moves = navMoves(opts);
+        failures = 0;
+        ctx.log("no way around near the base: digging after all");
+        continue;
+      }
       if (failures >= 3) {
         throw new JobFailure(`no route toward ${fmtPos(target)} from ${fmtPos(self)}: ${noRouteHint(moves)}`);
       }

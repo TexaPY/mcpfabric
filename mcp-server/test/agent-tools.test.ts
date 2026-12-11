@@ -166,6 +166,12 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     assert.match(out, /\[done\]/);
     assert.ok(Math.hypot(world.player.x - 30, world.player.z + 12) < 4, "the player arrived");
     await assert.rejects(tool("travel_to", { x: 5 }), /give x and z/);
+    assert.ok(world.paths.some((p) => p.allowDig !== false), "away from any base it may dig");
+    // Near a remembered base it walks around (through the door), not through the walls.
+    await tool("remember", { kind: "place", title: "Home", tags: ["base"] });
+    world.paths.length = 0;
+    assert.match(await tool("travel_to", { x: 40, z: -10, waitSeconds: 30 }), /\[done\]/);
+    assert.ok(world.paths.length > 0 && world.paths.every((p) => p.allowDig === false), "no digging near the base");
   },
   explore: async ({ world, rt, tool }) => {
     const out = await tool("explore", { legs: 1, waitSeconds: 30 });
@@ -298,6 +304,10 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     assert.equal(world.count("minecraft:string"), 0);
     assert.equal(world.count("minecraft:cobblestone"), 64, "one stack stays for pillars");
     assert.equal(world.count("minecraft:bread"), 3);
+    // With an elytra in the bag the rockets stay too.
+    world.give("minecraft:elytra", 1, 6).give("minecraft:firework_rocket", 16, 7).give("minecraft:raw_gold", 2, 8);
+    assert.match(await tool("store_items", { waitSeconds: 30 }), /\[done\][\s\S]*stored raw_gold×2/);
+    assert.equal(world.count("minecraft:firework_rocket"), 16);
     assert.equal(world.count("minecraft:stone_pickaxe"), 1);
     assert.match(await tool("store_items", { waitSeconds: 10 }), /nothing to put away/);
   },

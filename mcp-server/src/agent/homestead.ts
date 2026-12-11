@@ -47,7 +47,7 @@ async function approach(rt: AgentRuntime, ctx: JobContext, block: Pos, allowDig 
 
 const STORAGE = /:(?:chest|trapped_chest|barrel|(?:\w+_)?shulker_box|(?:\w+_)?copper_chest)$/;
 /** Carried along whatever else is stored: what a player needs when leaving the base. */
-const KIT = /:(?:torch|arrow|shield|\w*bucket|\w+_bed|totem_of_undying|ender_pearl|crafting_table|\w+_boat)$/;
+const KIT = /:(?:torch|arrow|shield|elytra|\w*bucket|\w+_bed|totem_of_undying|ender_pearl|crafting_table|\w+_boat)$/;
 /** One stack of these stays in the bag: the walker pillars with them. */
 const THROWAWAY = /:(?:cobblestone|cobbled_deepslate|dirt)$/;
 
@@ -60,12 +60,15 @@ export interface StoreOptions {
 }
 
 /** The inventory stacks to put away. */
-export function stacksToStore(stacks: InvItem[], opts: Pick<StoreOptions, "items" | "keep">): InvItem[] {
+export function stacksToStore(stacks: InvItem[], opts: Pick<StoreOptions, "items" | "keep">, wearsElytra = false): InvItem[] {
   const only = opts.items?.map(fullId);
   const keep = new Set((opts.keep ?? []).map(fullId));
   const spared = new Set<string>();
+  // Rockets are the elytra's fuel: they go where the elytra goes.
+  const flies = wearsElytra || stacks.some((s) => s.id === "minecraft:elytra");
   return stacks.filter((s) => {
     if (keep.has(s.id)) return false;
+    if (flies && s.id === "minecraft:firework_rocket" && !only?.includes(s.id)) return false;
     if (only) return only.includes(s.id);
     if (s.maxDamage || KIT.test(s.id) || isFood(s.id)) return false;
     if (THROWAWAY.test(s.id) && spared.size === 0) {
@@ -90,7 +93,8 @@ async function deposit(rt: AgentRuntime, ctx: JobContext, size: number, stacks: 
 /** Put items away: next to their own kind where possible, else where there is room. */
 export async function store(rt: AgentRuntime, ctx: JobContext, opts: StoreOptions = {}): Promise<string> {
   const radius = opts.radius ?? 24;
-  const todo = async () => stacksToStore(await allItems(rt), opts);
+  const wearsElytra = (await rt.body.equipment().catch(() => ({}) as Record<string, { id?: string } | undefined>)).chest?.id === "minecraft:elytra";
+  const todo = async () => stacksToStore(await allItems(rt), opts, wearsElytra);
   if ((await todo()).length === 0) return "nothing to put away";
   await vitals(rt, ctx, 6);
   const world = await rt.world();

@@ -797,7 +797,7 @@ export const AGENT_TOOLS: AgentToolDef[] = [
       place: z.number().int().optional().describe("Memory id of a place to go to instead of coordinates."),
       reach: z.number().min(0.5).max(16).optional().default(2),
       sprint: z.boolean().optional(),
-      allowDig: z.boolean().optional().default(true).describe("Dig through blocks when going around is longer."),
+      allowDig: z.boolean().optional().describe("Dig through blocks when going around is longer; default yes, but not near a remembered base (a memory tagged base or home) unless there is no other way."),
       allowPillar: z.boolean().optional().default(true).describe("Pillar up on throwaway blocks from the hotbar."),
       allowSwim: z.boolean().optional().default(true).describe("Swim across water."),
     },
