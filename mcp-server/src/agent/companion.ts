@@ -19,7 +19,8 @@ import { stripPrefix } from "../channel.js";
 import type { NearbyEntity, PlayerInfo } from "./body.js";
 import { DUSK, follow, giveItems, sleepTillMorning } from "./chores.js";
 import { distance, fmtItems, fmtPos, fullId, shortId, type Pos } from "./format.js";
-import { breed, farm, fetchItem, findHome, lightBase, mineTrips, sortChests, store } from "./homestead.js";
+import { breed, farm, fenceHome, fetchItem, findHome, lightBase, makeArmor, mineTrips, smeltAll, sortChests, store } from "./homestead.js";
+import { fish } from "./fish.js";
 import { JobFailure, type Job, type JobContext } from "./jobs.js";
 import type { AgentRuntime } from "./runtime.js";
 import { collect, itemDelta, pickUpDrops, totalItems, travel } from "./skills.js";
@@ -99,6 +100,10 @@ export type Command =
   | { kind: "farm" }
   | { kind: "trade"; want?: ItemWord }
   | { kind: "light" }
+  | { kind: "smelt" }
+  | { kind: "armor"; forMe: boolean }
+  | { kind: "fish" }
+  | { kind: "fence" }
   | { kind: "where" }
   | { kind: "status" }
   | { kind: "bag" };
@@ -136,6 +141,10 @@ export function parseCommand(line: string): Command | undefined {
   if (/(eve (dön|git|gel)|evine dön|go home|^home$)/.test(t)) return { kind: "home" };
   if (/(sandık\p{L}* düzenle|düzenle|sort( the)? chests|^sort$)/u.test(t)) return { kind: "sort" };
   if (/(sandığa koy|eşya\p{L}* (koy|yerleştir)|^store|put (it|things) away)/u.test(t)) return { kind: "store" };
+  if (/(\berit|madenleri pişir|^smelt)/.test(t)) return { kind: "smelt" };
+  if (/(zırh\p{L}* (yap|giy|ver)|make .*armou?r|^armou?r)/u.test(t)) return { kind: "armor", forMe: !/(bana|\bme\b)/.test(t) || /(kendine|giy|yourself)/.test(t) };
+  if (/(balık tut|go fishing|^fish$)/.test(t)) return { kind: "fish" };
+  if (/(çit çek|çit yap|çitle|fence (it|the|in|around))/.test(t)) return { kind: "fence" };
   if (/(tarla|hasat|farm)/.test(t)) return { kind: "farm" };
   if (/(meşale\p{L}* (koy|dik)|aydınlat|light (up )?the base|place torches)/u.test(t)) return { kind: "light" };
   if (/(madene|maden|mine|go mining)/.test(t)) return { kind: "mine" };
@@ -160,7 +169,7 @@ export function parseCommand(line: string): Command | undefined {
 // ----- what it says -----------------------------------------------------------------------------
 
 const TR = {
-  help: "Şunları anlıyorum: gel, takip et, dur, eve dön, uyu, beni koru / korumayı bırak, bana 16 odun getir, 32 taş topla, madene git, sandıkları düzenle, eşyaları koy, tarla, meşale koy, takas, rutin aç / kapat, neredesin, durum, çantan.",
+  help: "Şunları anlıyorum: gel, takip et, dur, eve dön, uyu, beni koru / korumayı bırak, bana 16 odun getir, 32 taş topla, madene git, sandıkları düzenle, eşyaları koy, tarla, meşale koy, erit, bana zırh yap, balık tut, çit çek, takas, rutin aç / kapat, neredesin, durum, çantan.",
   unknown: "Bunu anlamadım. 'yardım' yazarsan ne yapabildiğimi söylerim.",
   busy: (what: string) => `Şu an başka bir iş yapıyorum (${what}). Önce 'dur' de.`,
   ok: "Tamam!",
@@ -182,6 +191,11 @@ const TR = {
   store: "Eşyaları sandıklara koyuyorum.",
   farm: "Tarlaya bakıyorum.",
   light: "Evin etrafına meşale koyuyorum.",
+  smelt: "Madenleri eritiyorum.",
+  armorMe: "Kendime zırh yapıyorum.",
+  armorYou: "Sana zırh yapıyorum.",
+  fish: "Balık tutmaya gidiyorum.",
+  fence: "Evin etrafına çit çekiyorum.",
   trade: "Köylülere bakıyorum.",
   death: "Eşyalarını almaya gidiyorum!",
   deathOtherWorld: "Başka bir boyutta öldün, oraya gelemiyorum.",
@@ -199,7 +213,7 @@ const TR = {
 };
 type Lines = typeof TR;
 const EN: Lines = {
-  help: "I understand: come, follow, stop, go home, sleep, guard me / guard off, give me 16 oak_log, collect 32 stone, go mining, sort chests, store, farm, light the base, trade, routine on / off, where are you, status, inventory.",
+  help: "I understand: come, follow, stop, go home, sleep, guard me / guard off, give me 16 oak_log, collect 32 stone, go mining, sort chests, store, farm, light the base, smelt, make me armor, fish, fence, trade, routine on / off, where are you, status, inventory.",
   unknown: "I did not get that. Say 'help' to hear what I can do.",
   busy: (what) => `I am busy (${what}). Say 'stop' first.`,
   ok: "OK!",
@@ -221,6 +235,11 @@ const EN: Lines = {
   store: "Putting things away.",
   farm: "Tending the farm.",
   light: "Putting torches around the house.",
+  smelt: "Smelting the ores.",
+  armorMe: "Making armor for myself.",
+  armorYou: "Making armor for you.",
+  fish: "Going fishing.",
+  fence: "Fencing in the house.",
   trade: "Looking at the villagers' trades.",
   death: "Going to get your things!",
   deathOtherWorld: "You died in another dimension; I cannot follow there.",
@@ -467,6 +486,19 @@ export class Companion {
         });
       case "store":
         return this.begin("store", "the bag", t.store, (ctx) => store(this.rt, ctx, {}));
+      case "smelt":
+        return this.begin("smelt", "the raw ores", t.smelt, (ctx) => smeltAll(this.rt, ctx, { fromChests: true }));
+      case "armor":
+        return this.begin("armor", cmd.forMe ? "for me" : `for ${owner}`, cmd.forMe ? t.armorMe : t.armorYou, (ctx) =>
+          makeArmor(this.rt, ctx, cmd.forMe ? {} : { forPlayer: owner }),
+        );
+      case "fish":
+        return this.begin("fish", "8 catches", t.fish, (ctx) => fish(this.rt, ctx, { count: 8 }));
+      case "fence":
+        return this.begin("fence", "around home", t.fence, async (ctx) => {
+          await this.goHomeFirst(ctx, 12);
+          return fenceHome(this.rt, ctx, { radius: 12 });
+        });
       case "light":
         return this.begin("light", "torches around home", t.light, (ctx) => lightBase(this.rt, ctx, { radius: 16 }));
       case "farm":

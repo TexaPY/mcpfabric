@@ -393,6 +393,35 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     assert.deepEqual(ids("4,64,1"), ["minecraft:diamond", "minecraft:raw_iron"], "the empty barrel became the ores box");
     assert.match(await tool("sort_chests", { waitSeconds: 30 }), /already sorted: ores @ 4 64 1; wood @ 2 64 1; wood @ 2 64 3/);
   },
+  smelt_ores: async ({ world, tool }) => {
+    assert.match(await tool("smelt_ores", { waitSeconds: 20 }), /\[failed\][\s\S]*no raw_iron\/raw_gold\/raw_copper to smelt in the bag/);
+    world.set({ x: 2, y: 64, z: 1 }, "minecraft:furnace").give("minecraft:raw_iron", 3).give("minecraft:coal", 3);
+    assert.match(await tool("smelt_ores", { waitSeconds: 40 }), /\[done\][\s\S]*smelted 3 iron_ingot/);
+    assert.equal(world.count("minecraft:iron_ingot"), 3);
+    assert.equal(world.count("minecraft:raw_iron"), 0);
+  },
+  make_armor: async ({ world, tool }) => {
+    assert.match(await tool("make_armor", { waitSeconds: 20 }), /\[failed\][\s\S]*could not make any armor piece/);
+    world.set({ x: 2, y: 64, z: 1 }, "minecraft:crafting_table").give("minecraft:iron_ingot", 9);
+    assert.match(await tool("make_armor", { waitSeconds: 40 }), /\[done\][\s\S]*made and put on iron_helmet, iron_boots/);
+    assert.equal(world.worn.helmet?.id, "minecraft:iron_helmet");
+    assert.equal(world.worn.boots?.id, "minecraft:iron_boots");
+  },
+  fish: async ({ world, tool }) => {
+    assert.match(await tool("fish", { waitSeconds: 20 }), /\[failed\][\s\S]*no fishing rod, and none could be made/);
+    world.give("minecraft:fishing_rod", 1);
+    assert.match(await tool("fish", { waitSeconds: 20 }), /\[failed\][\s\S]*no open water within 24m/);
+  },
+  fence_home: async ({ world, tool }) => {
+    assert.match(await tool("fence_home", { waitSeconds: 20 }), /\[failed\][\s\S]*no remembered home/);
+    await tool("remember", { kind: "place", title: "Home", tags: ["home"], x: 0, y: 64, z: 0 });
+    world.give("minecraft:oak_fence", 64, 3).give("minecraft:oak_fence_gate", 1, 4);
+    const out = await tool("fence_home", { radius: 4, waitSeconds: 50 });
+    assert.match(out, /\[done\][\s\S]*put 32 fences around Home \(4 blocks out, gate on the south side\)/);
+    assert.equal(world.blocks.get("0,64,4"), "minecraft:oak_fence_gate");
+    assert.equal(world.blocks.get("4,64,-4"), "minecraft:oak_fence");
+    assert.equal(world.blocks.get("1,64,1"), undefined, "inside stays open");
+  },
   light_base: async ({ world, tool }) => {
     assert.match(await tool("light_base", { waitSeconds: 20 }), /\[failed\][\s\S]*no remembered home/);
     await tool("remember", { kind: "place", title: "Home", tags: ["home"], x: 0, y: 64, z: 0 });

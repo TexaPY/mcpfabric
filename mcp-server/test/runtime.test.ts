@@ -434,4 +434,10 @@ test("the companion understands its friend's chat, in Turkish and English", asyn
   assert.equal(kind("neredesin"), "where");
   assert.equal(kind("çantanda ne var"), "bag");
   assert.equal(parseCommand("bir şarkı söyle"), undefined);
+  assert.equal(kind("demirleri erit"), "smelt");
+  assert.deepEqual(parseCommand("bana zırh yap"), { kind: "armor", forMe: false });
+  assert.deepEqual(parseCommand("kendine zırh yap"), { kind: "armor", forMe: true });
+  assert.equal(kind("balık tut"), "fish");
+  assert.equal(kind("bana 3 balık getir"), undefined, "a fish to give is not a fishing trip (no word for it yet)");
+  assert.equal(kind("evin etrafına çit çek"), "fence");
 });

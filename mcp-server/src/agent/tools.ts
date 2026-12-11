@@ -27,7 +27,8 @@ import { ACT, OVERWRITE, READ, STEER, WRITE, type ToolAnnotations } from "../too
 import { describe, facing, relative } from "./egocentric.js";
 import { formatGoalTree, GOAL_STATUSES, isOpen } from "./goals.js";
 import { formatJob, JobFailure, type JobContext } from "./jobs.js";
-import { breed, farm, fetchItem, lightBase, mineTrips, sortChests, store } from "./homestead.js";
+import { breed, farm, fenceHome, fetchItem, lightBase, makeArmor, mineTrips, smeltAll, sortChests, store } from "./homestead.js";
+import { fish } from "./fish.js";
 import { netherTrip } from "./nether.js";
 import { trade } from "./trade.js";
 import { listen, type Hearing } from "./listen.js";
@@ -1098,6 +1099,45 @@ export const AGENT_TOOLS: AgentToolDef[] = [
     inputSchema: { radius: z.number().int().min(4).max(32).optional().default(16) },
     annotations: WRITE,
     job: async (rt, args) => ({ kind: "sort", summary: `within ${args.radius}m`, run: (ctx) => sortChests(rt, ctx, { radius: args.radius }) }),
+  }),
+  jobTool({
+    name: "smelt_ores",
+    title: "Smelt ores (job)",
+    description: "Background job: smelt raw iron, gold and copper (or the items named: sand to glass) into ingots in a furnace nearby (placing one when there is none), with fuel from the bag. fromChests takes them out of the chests around first.",
+    inputSchema: {
+      items: z.array(z.string()).max(4).optional().describe('e.g. ["raw_iron","sand"]; default the raw ores.'),
+      fromChests: z.boolean().optional().default(false),
+    },
+    annotations: WRITE,
+    job: async (rt, args) => ({ kind: "smelt", summary: args.items?.join(", ") ?? "the raw ores", run: (ctx) => smeltAll(rt, ctx, { items: args.items, fromChests: args.fromChests }) }),
+  }),
+  jobTool({
+    name: "make_armor",
+    title: "Make armor (job)",
+    description: "Background job: craft the armor pieces that are missing or worse than iron (iron, else leather; never diamonds) and put them on, or with forPlayer hand them to that player.",
+    inputSchema: { forPlayer: z.string().max(40).optional() },
+    annotations: WRITE,
+    job: async (rt, args) => ({ kind: "armor", summary: args.forPlayer ? `for ${args.forPlayer}` : "for yourself", run: (ctx) => makeArmor(rt, ctx, { forPlayer: args.forPlayer }) }),
+  }),
+  jobTool({
+    name: "fish",
+    title: "Go fishing (job)",
+    description: "Background job: walk to the shore of open water nearby, cast, watch the bobber and reel in when it dips, until count catches or the time is up. Crafts a rod from 3 sticks and 2 string when there is none.",
+    inputSchema: {
+      count: z.number().int().min(1).max(64).optional().default(8),
+      maxSeconds: z.number().int().min(30).max(1200).optional().default(300),
+      radius: z.number().int().min(4).max(48).optional().default(24),
+    },
+    annotations: WRITE,
+    job: async (rt, args) => ({ kind: "fish", summary: `${args.count} catches`, run: (ctx) => fish(rt, ctx, { count: args.count, maxSeconds: args.maxSeconds, radius: args.radius }) }),
+  }),
+  jobTool({
+    name: "fence_home",
+    title: "Fence in the home (job)",
+    description: "Background job: put a fence in a square radius blocks around the remembered home, on the ground (water, walls and trees are skipped), with a gate on the south side. Crafts oak fences and a gate from the bag's planks when short.",
+    inputSchema: { radius: z.number().int().min(4).max(24).optional().default(12) },
+    annotations: WRITE,
+    job: async (rt, args) => ({ kind: "fence", summary: `${args.radius} blocks around home`, run: (ctx) => fenceHome(rt, ctx, { radius: args.radius }) }),
   }),
   jobTool({
     name: "light_base",
