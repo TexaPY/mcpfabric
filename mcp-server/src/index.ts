@@ -453,6 +453,10 @@ async function main(): Promise<void> {
     try {
       runtime = newRuntime(bridge);
       log(`agent runtime ready (memory: ${dbPath}, opened on first use)`);
+      if (cfg.idleGuard) {
+        runtime.idleGuard.start();
+        log("idle guard on: the player defends itself and comes up for air between jobs");
+      }
     } catch (err) {
       // e.g. a Node build without node:sqlite: keep serving the plain bridge tools.
       log("agent runtime disabled:", (err as Error).message);

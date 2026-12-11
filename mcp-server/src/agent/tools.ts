@@ -1148,6 +1148,20 @@ export const AGENT_TOOLS: AgentToolDef[] = [
       return rt.jobs.running() ? "no running job of this session (another MCP session's job is running)" : "no running job";
     },
   },
+  {
+    name: "idle_guard",
+    title: "Guard the player between jobs",
+    description:
+      "Turn the idle guard on or off (MCPFABRIC_IDLE_GUARD turns it on at start). While no job runs it looks around every second: a monster close or damage taken starts a short defence job, running out of breath under water a swim up. Without it a player waiting for orders does nothing.",
+    inputSchema: { on: z.boolean() },
+    annotations: STEER,
+    run: async (rt, _session, args) => {
+      if (args.on) rt.idleGuard.start();
+      else rt.idleGuard.stop();
+      const err = rt.idleGuard.lastError;
+      return `idle guard ${rt.idleGuard.on ? "on" : "off"}${err ? ` (last look failed: ${err})` : ""}`;
+    },
+  },
 
   // ===== containers ==========================================================================
   {

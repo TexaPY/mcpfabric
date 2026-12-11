@@ -75,6 +75,11 @@ export class JobManager {
     return () => this.endListeners.delete(listener);
   }
 
+  /** Something that is not a job (a script) holds the body. */
+  isHeld(): boolean {
+    return this.held !== undefined;
+  }
+
   /** The running job, whoever started it. */
   running(): Job | undefined {
     return this.current?.job;

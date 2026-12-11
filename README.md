@@ -270,6 +270,7 @@ node dist/index.js        # finds the running game through ~/.mcpfabric/bridge.j
 | `MCPFABRIC_CHANNEL_HEALTH` | `6`                  | Low-health alert below this health (20 = full).   |
 | `MCPFABRIC_CHANNEL_RATE` | `6`                    | At most this many channel messages per minute.    |
 | `MCPFABRIC_SCRIPTS`    | on                       | `0` / `false` / `off` removes the script tools (`run_script`, skills). |
+| `MCPFABRIC_IDLE_GUARD` | off                      | `1` / `on`: between jobs the player still fights back and comes up for air (also the `idle_guard` tool). |
 | `MCPFABRIC_TOOLSETS`   | all tools                | Serve only some tools; see [Tool sets](#tool-sets). |
 
 ### Tool sets
@@ -388,7 +389,7 @@ claude --dangerously-load-development-channels server:mcpfabric
 `agent_brief`, `observe`, `map_view`, `surroundings` (mobs, items and places relative to your view), `remember`, `recall`, `memory_update`, `memory_verify`,
 `goal_add`, `goal_update`, `goal_list`, `plan_craft`, `get_recipes`, `explore_next`,
 jobs `travel_to` / `explore` / `collect_blocks` / `craft_item` (crafting and smelting) / `fight_mobs` / `follow_entity` /
-`sleep_in_bed` / `eat_food` / `equip_armor` / `stand_guard` / `recover_items` (after dying) / `give_items` (to a player) / `store_items` / `fetch_item` / `tend_farm` /
+`sleep_in_bed` / `eat_food` / `equip_armor` / `stand_guard` / `recover_items` (after dying) / `give_items` (to a player) / `fly_to` (elytra) / `idle_guard` / `store_items` / `fetch_item` / `tend_farm` /
 `breed_animals` / `mine_tunnel`, or several in a row with `do_steps`, with `job_status` / `job_cancel`,
 `listen_to_player` (be talked to from the game chat),
 `open_container` / `container_transfer` / `close_container`, building from a plan:

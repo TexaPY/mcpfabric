@@ -31,6 +31,8 @@ export interface ServerConfig {
   channel: ChannelConfig;
   /** Serve the script tools (run_script; the skill tools also need the agent runtime). */
   scripts: boolean;
+  /** Fight back and come up for air between jobs too (MCPFABRIC_IDLE_GUARD). */
+  idleGuard: boolean;
   /** Tool groups to serve (MCPFABRIC_TOOLSETS); all of them by default. */
   toolsets: Set<string>;
 }
@@ -84,6 +86,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
       maxPerMinute: Math.max(1, int(env.MCPFABRIC_CHANNEL_RATE, 6)),
     },
     scripts: !/^(0|false|off|no)$/i.test(env.MCPFABRIC_SCRIPTS ?? ""),
+    idleGuard: on(env.MCPFABRIC_IDLE_GUARD),
     toolsets: parseToolsets(env.MCPFABRIC_TOOLSETS),
   };
 }

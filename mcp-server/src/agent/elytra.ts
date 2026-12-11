@@ -4,7 +4,7 @@
  * runs into mountains, and landing where the map says "here" can mean the middle of an ocean.
  */
 import type { InvItem, ScanResult, SelfState } from "./body.js";
-import { distance, fmtPos, type Pos } from "./format.js";
+import { fmtPos, type Pos } from "./format.js";
 import { JobFailure, type JobContext } from "./jobs.js";
 import type { AgentRuntime } from "./runtime.js";
 
@@ -66,6 +66,15 @@ export function landingSpot(heights: Map<string, number | undefined>, target: Po
   return best;
 }
 
+/** What blocks the sky in the 3×3 columns above the head (six blocks up), or undefined. */
+async function blockedAbove(rt: AgentRuntime, at: Pos): Promise<string | undefined> {
+  const cells: Pos[] = [];
+  const bx = Math.floor(at.x), by = Math.floor(at.y), bz = Math.floor(at.z);
+  for (let dy = 2; dy <= 7; dy++) for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) cells.push({ x: bx + dx, y: by + dy, z: bz + dz });
+  const solid = (await rt.body.blocks(cells)).find((b) => b.loaded && !b.air && (b.height ?? 1) > 0.2);
+  return solid ? `${(solid.id ?? "a block").replace("minecraft:", "")} @ ${fmtPos(solid)}` : undefined;
+}
+
 async function itemSlot(rt: AgentRuntime, id: string): Promise<InvItem | undefined> {
   const inv = await rt.body.inventory();
   return [...inv.hotbar, ...inv.main].find((it) => it.id === id);
@@ -105,7 +114,8 @@ export async function flyTo(rt: AgentRuntime, ctx: JobContext, target: Pos, opts
   const takeOff = async () => {
     if (!(await holdRockets(rt))) throw new JobFailure("no firework rockets to take off with");
     for (let attempt = 0; attempt < 3; attempt++) {
-      await rt.body.look({ pitch: -50 });
+      // Face the way to go: a rocket fired at a hillside or a tree hurts.
+      await rt.body.look({ yaw: yawTo(self, target), pitch: -55 });
       await rt.body.jump();
       // Open the wings on the way down from the jump: a second press of jump in the air.
       for (let i = 0; i < 12; i++) {
@@ -129,8 +139,15 @@ export async function flyTo(rt: AgentRuntime, ctx: JobContext, target: Pos, opts
 
   try {
     if (self.inWater) throw new JobFailure("in water: get onto land first");
-    if (!self.fallFlying) await takeOff();
+    if (self.health <= minHealth) throw new JobFailure(`health ${Math.round(self.health)}: rest before flying`);
+    if (!self.fallFlying) {
+      const blocked = await blockedAbove(rt, self);
+      if (blocked) throw new JobFailure(`no open sky to take off: ${blocked} above; move to open ground`);
+      await takeOff();
+    }
     ctx.log(`took off @ ${fmtPos(self)}`);
+    let tookOffAt = Date.now();
+    let retries = 0;
     let lastRocket = Date.now();
     let heights = surface(await rt.body.scan({ radius: 4 }));
     let lastScan = Date.now();
@@ -141,6 +158,14 @@ export async function flyTo(rt: AgentRuntime, ctx: JobContext, target: Pos, opts
       if (Date.now() > deadline) throw new JobFailure(`time limit reached @ ${fmtPos(self)}`);
       await ctx.sleep(TICK_MS);
       self = await rt.body.self();
+      if (self.onGround && Date.now() - tookOffAt < 4000 && horizontal(self, target) > 30) {
+        // Down again right after the start: it hit something. Try again a couple of times.
+        if (++retries > 2 || self.health <= minHealth) throw new JobFailure(`could not get into the air @ ${fmtPos(self)} (health ${Math.round(self.health)})`);
+        ctx.log(`back on the ground after the take-off (health ${Math.round(self.health)}): again`);
+        await takeOff();
+        tookOffAt = Date.now();
+        continue;
+      }
       if (self.onGround || self.inWater) break;
       if (Date.now() - lastScan > 1500) {
         heights = surface(await rt.body.scan({ radius: 4 }));
@@ -194,7 +219,7 @@ export async function flyTo(rt: AgentRuntime, ctx: JobContext, target: Pos, opts
       await rt.body.setInput({ jump: false });
       ctx.log("came down in water");
     }
-    return `flew to ${fmtPos(self)} (${Math.round(distance(self, target))}m from the target) with ${rockets} rocket${rockets === 1 ? "" : "s"}, health ${Math.round(self.health)}`;
+    return `flew to ${fmtPos(self)} (${Math.round(horizontal(self, target))}m from the target) with ${rockets} rocket${rockets === 1 ? "" : "s"}, health ${Math.round(self.health)}`;
   } finally {
     await rt.body.stopMoving().catch(() => {});
     if (swappedSlot !== undefined) {

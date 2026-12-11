@@ -346,7 +346,7 @@ const FUSE_OUT = 7.3;
 /** Start backing off here: a little outside the reach, so the hit lands on the way out. */
 const KEEP_OFF = 3.6;
 
-async function hostiles(rt: AgentRuntime, radius: number): Promise<NearbyEntity[]> {
+export async function hostiles(rt: AgentRuntime, radius: number): Promise<NearbyEntity[]> {
   try {
     return await rt.body.entities(radius, ["hostile"]);
   } catch {
@@ -485,7 +485,17 @@ export class Guard {
         const crowded = foe.distance < KEEP_FROM;
         const back = !this.ready && crowded && (await clearBehind(rt, self, foe));
         const forward = this.ready && foe.distance > MELEE - 0.3 && foe.distance < 5;
-        const strafe = !this.ready && crowded;
+        // Sidestep only onto safe ground: a sidestep once walked the player into a river.
+        let strafe = !this.ready && crowded;
+        if (strafe) {
+          const f = heading(self, foe);
+          const leftDir = { x: f.z, z: -f.x };
+          const rightDir = { x: -f.z, z: f.x };
+          if (!(await clearSteps(rt, self, side ? leftDir : rightDir))) {
+            side = !side;
+            strafe = await clearSteps(rt, self, side ? leftDir : rightDir);
+          }
+        }
         await Promise.all([
           rt.body.lookAt({ x: foe.x, y: foe.y + 1, z: foe.z }),
           rt.body.setInput({ forward, back, left: strafe && side, right: strafe && !side, sprint: forward }),

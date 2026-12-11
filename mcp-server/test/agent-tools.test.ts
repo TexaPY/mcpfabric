@@ -262,6 +262,19 @@ const AGENT_TOOL_CASES: Record<string, (h: Harness) => Promise<void>> = {
     world.give("minecraft:elytra", 1, 5);
     assert.match(await tool("fly_to", { x: 100, z: 0, waitSeconds: 20 }), /\[failed\][\s\S]*no firework rockets/);
   },
+  idle_guard: async ({ world, rt, tool }) => {
+    assert.equal(await tool("idle_guard", { on: true }), "idle guard on");
+    assert.equal(await rt.idleGuard.tick(), undefined, "nothing around: nothing to do");
+    world.mobs.push({ uuid: "zombie-1", type: "minecraft:zombie", x: 3, y: 64, z: 0.5, health: 5 });
+    world.give("minecraft:iron_sword", 1, 0);
+    assert.equal(await rt.idleGuard.tick(), "zombie close");
+    assert.match(await tool("job_status", { waitSeconds: 30 }), /reflex \[done\][\s\S]*defended itself while idle \(1 fight\)/);
+    assert.equal(world.mobs.length, 0);
+    Object.assign(world.player, { inWater: true, air: 40 });
+    assert.equal(await rt.idleGuard.tick(), "out of breath");
+    assert.match(await tool("job_status", { waitSeconds: 30 }), /came up for air/);
+    assert.equal(await tool("idle_guard", { on: false }), "idle guard off");
+  },
   give_items: async ({ world, tool }) => {
     world.give("minecraft:bread", 5, 0).give("minecraft:iron_ingot", 3, 1).give("minecraft:stone_pickaxe", 1, 2);
     assert.match(await tool("give_items", { items: ["bread"], waitSeconds: 20 }), /\[failed\][\s\S]*no player within 48m/);

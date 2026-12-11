@@ -2,6 +2,7 @@
  * The agent runtime: long-term state (memory, goals, chunk map) plus the body and job manager,
  * shared by every MCP session of this server process.
  */
+import { IdleGuard } from "./reflex.js";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -176,7 +177,11 @@ export class AgentRuntime {
     });
   }
 
+  /** Defends the player and keeps it breathing between jobs, when turned on. */
+  readonly idleGuard = new IdleGuard(this);
+
   close(): void {
+    this.idleGuard.stop();
     if (this.ownsStores) this.stores.close();
   }
 }
