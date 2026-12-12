@@ -17,12 +17,13 @@ little house, sorts your chests, or fights the mobs around you.
 It is a fork of [MCP Fabric](https://modrinth.com/mod/mcpfabric) by dabinayo (MIT). All the original
 tools are still here; this fork adds the companion, new jobs, Minecraft 26.4 and a Turkish translation.
 
-### Install in two steps
+### Install
 
 1. Put this mod and [Fabric API](https://modrinth.com/mod/fabric-api) in the `mods` folder of the
    Minecraft that the bot plays, and start it.
-2. Download `mcp-companion-<version>.mcpb` from the [GitHub releases](https://github.com/TexaPY/mcpfabric/releases/latest) (Modrinth does not take .mcpb files) and double-click it to add it to
-   [Claude Desktop](https://claude.ai/download). Write your own Minecraft name and pick `tr` or `en`.
+2. On the first title screen the mod offers to install the Claude extension: press **Install**, drag
+   the `mcp-companion.mcpb` file from the folder that opens into [Claude Desktop](https://claude.ai/download),
+   and write your own Minecraft name. Missed it? Type `/mcpfabric extension`.
 
 Then ask Claude to join your world (LAN or a server). The bot plays as its own Minecraft account, so
 it needs its own copy of the game.

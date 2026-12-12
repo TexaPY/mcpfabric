@@ -7,6 +7,8 @@ All notable changes to this project are documented here. The format is based on
 ## [Unreleased]
 
 ### Added
+- MCP Companion 1.2.0: the jar carries the Claude Desktop extension and offers to install it on the first
+  title screen (`/mcpfabric extension` asks again). New icon.
 - Companion: a named owner gives the bot errands in the game chat (Turkish or English): come, follow,
   go home, sleep, fetch and give items, gather, mine, sort and store, smelt, make armor, fish, light
   up the base, fence the home, build a house or an animal pen, find a village, trade, guard. It

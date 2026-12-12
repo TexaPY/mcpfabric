@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="docs/assets/mcp-companion-icon-512.png" alt="MCP Companion icon: a grass block with a speech bubble holding a heart" width="160" height="160">
+
 # MCP Companion
 
 **An AI friend that plays Minecraft with you.**
@@ -38,19 +40,23 @@ It only takes orders from you, it never digs up your home, and you can pause it 
 You need [Claude Desktop](https://claude.ai/download), and Minecraft: Java Edition **26.4** with
 [Fabric](https://fabricmc.net/use/installer/) on the computer the bot plays from.
 
-1. **The mod.** Put [`mcpfabric-1.1.0+26.4.jar`](https://github.com/TexaPY/mcpfabric/releases/latest)
-   and [Fabric API](https://modrinth.com/mod/fabric-api) in that Minecraft's `mods` folder, and start
-   the game.
-2. **The Claude extension.** Download
-   [`mcp-companion-1.1.0.mcpb`](https://github.com/TexaPY/mcpfabric/releases/latest) and double-click
-   it. Claude Desktop opens its install window: write **your own** Minecraft name and pick `en` or
-   `tr`, then press Install.
+1. Put [`mcpfabric-1.2.0+26.4.jar`](https://github.com/TexaPY/mcpfabric/releases/latest) and
+   [Fabric API](https://modrinth.com/mod/fabric-api) in that Minecraft's `mods` folder, and start the game.
+2. On the first title screen the mod asks whether to install the Claude extension: press
+   **Install**. A folder opens with `mcp-companion.mcpb` in it: drag that file into the Claude Desktop
+   window, press Install there and write **your own** Minecraft name.
+
+<p align="center"><img src="docs/assets/companion-installer.png" alt="The first-launch screen of MCP Companion, after pressing Install" width="560"></p>
 
 Then open your world to LAN (or join a server), and tell Claude in Claude Desktop:
 *"join my world"*. In the game, write `claude help`.
 
 > The bot plays as its own Minecraft account, so it needs its own copy of the game running next to
-> yours, on your computer or another one.
+> yours, on your computer or another one. Missed the question? Type `/mcpfabric extension`. The
+> extension is also on its own in the [releases](https://github.com/TexaPY/mcpfabric/releases/latest).
+
+<p align="center"><img src="docs/assets/companion-house.png" alt="A small wooden house the bot built on its own, next to a fenced animal pen" width="560"><br>
+<sub>A house and an animal pen the bot built on its own (<code>claude build a house</code>, <code>claude animal pen</code>).</sub></p>
 
 ## Chat commands
 
@@ -116,15 +122,16 @@ MCP Companion, Claude'un dünyana gerçek bir oyuncu olarak katılmasını sağl
 `claude balık tut` · `claude meşale koy` · `claude çit çek` · `claude ağıl yap` · `claude ev yap` ·
 `claude köy bul` · `claude takas` · `claude beni koru` · `claude burada bekle` · `claude nasılsın`
 
-Kurulum: jar dosyasını ve Fabric API'yi `mods` klasörüne at, `.mcpb` dosyasına çift tıklayıp
-Claude Desktop'a ekle, Minecraft adını yaz ve dil olarak `tr` seç.
+Kurulum: jar dosyasını ve Fabric API'yi `mods` klasörüne at, oyunu aç. İlk açılışta mod Claude
+eklentisini kurmak isteyip istemediğini sorar: **Kur**'a bas, açılan klasördeki `mcp-companion.mcpb`
+dosyasını Claude Desktop penceresine sürükle, Minecraft adını yaz ve dil olarak `tr` seç.
 
 ## Build from source
 
 ```sh
-./gradlew :26.4:build            # the mod: versions/26.4/build/libs/
 cd mcp-server && npm ci && npm test
 npm run bundle                    # the Claude Desktop extension: mcp-server/dist-mcpb/
+cd .. && ./gradlew :26.4:build    # the mod, with the extension inside: versions/26.4/build/libs/
 ```
 
 The mod builds for Minecraft 1.21.1 to 26.4 on Fabric and NeoForge (26.4: Fabric only); the
