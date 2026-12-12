@@ -24,5 +24,16 @@
 	"mcpfabric.recorder.reason.stopped": "durduruldu",
 	"mcpfabric.recorder.reason.left_world": "dünyadan çıkıldı",
 	"mcpfabric.recorder.reason.time_limit": "süre sınırı",
-	"mcpfabric.recorder.reason.step_limit": "adım sınırı"
+	"mcpfabric.recorder.reason.step_limit": "adım sınırı",
+	"mcpcompanion.extension.title": "MCP Companion",
+	"mcpcompanion.extension.question": "Claude eklentisi şimdi kurulsun mu? Claude dünyana katılır ve sohbetten verdiğin işleri yapar. Bu bilgisayarda Claude Desktop olmalı.",
+	"mcpcompanion.extension.install": "Kur",
+	"mcpcompanion.extension.not_now": "Hayır, teşekkürler",
+	"mcpcompanion.extension.opened.title": "Claude Desktop'ta son bir adım",
+	"mcpcompanion.extension.opened": "İçinde mcp-companion.mcpb olan bir klasör açıldı. O dosyayı Claude Desktop penceresine sürükle, Install'a bas ve Minecraft adını yaz. Claude Desktop yok mu? Önce onu indir. Dosya: %s",
+	"mcpcompanion.extension.failed.title": "Eklenti açılamadı",
+	"mcpcompanion.extension.failed": "Claude Desktop'a eklemek için bu dosyayı kendin aç: %s",
+	"mcpcompanion.extension.get_claude": "Claude Desktop'ı indir",
+	"mcpcompanion.extension.done": "Tamam",
+	"mcpcompanion.extension.missing": "Bu sürümün içinde Claude eklentisi yok. github.com/TexaPY/mcpfabric/releases adresinden indir."
 }

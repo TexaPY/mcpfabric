@@ -24,5 +24,16 @@
 	"mcpfabric.recorder.reason.stopped": "stopped",
 	"mcpfabric.recorder.reason.left_world": "left world",
 	"mcpfabric.recorder.reason.time_limit": "time limit",
-	"mcpfabric.recorder.reason.step_limit": "step limit"
+	"mcpfabric.recorder.reason.step_limit": "step limit",
+	"mcpcompanion.extension.title": "MCP Companion",
+	"mcpcompanion.extension.question": "Install the Claude extension now? It lets Claude join your world and take errands from the chat. You need Claude Desktop on this computer.",
+	"mcpcompanion.extension.install": "Install",
+	"mcpcompanion.extension.not_now": "No, thanks",
+	"mcpcompanion.extension.opened.title": "One more step in Claude Desktop",
+	"mcpcompanion.extension.opened": "A folder opened with mcp-companion.mcpb in it. Drag that file into the Claude Desktop window and press Install, then write your Minecraft name. No Claude Desktop yet? Get it first. The file: %s",
+	"mcpcompanion.extension.failed.title": "Could not open the extension",
+	"mcpcompanion.extension.failed": "Open this file yourself to add it to Claude Desktop: %s",
+	"mcpcompanion.extension.get_claude": "Get Claude Desktop",
+	"mcpcompanion.extension.done": "Done",
+	"mcpcompanion.extension.missing": "This build has no Claude extension inside. Download it from github.com/TexaPY/mcpfabric/releases."
 }

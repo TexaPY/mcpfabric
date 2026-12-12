@@ -66,6 +66,7 @@ public final class McpFabricClient {
 		AiControl.onClientTick(client);
 		SessionScreenHandlers.onClientTick(client);
 		SupervisedClientHandlers.onClientTick(client);
+		ExtensionInstaller.onClientTick(client); // MCP Companion: offer the bundled Claude extension once
 	}
 
 	/** The game is closing: stop the bridge so the JVM can exit (issue #24). */

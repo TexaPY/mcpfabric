@@ -33,6 +33,7 @@ public class FabricClientEntrypoint implements ClientModInitializer {
 						.then(literal("stop").executes(ctx -> { AiControl.pause(); return 1; }))
 						.then(literal("resume").executes(ctx -> { AiControl.resume(); return 1; }))
 						.then(literal("status").executes(ctx -> { AiControl.status(); return 1; }))
+						.then(literal("extension").executes(ctx -> { dev.mcpfabric.client.ExtensionInstaller.askAgain(); return 1; }))
 						.then(answer("approve", true))
 						.then(answer("deny", false))));
 

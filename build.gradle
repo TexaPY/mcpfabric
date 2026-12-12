@@ -64,6 +64,12 @@ processResources {
 		expand props
 	}
 	exclude 'META-INF/neoforge.mods.toml'
+	// MCP Companion: the Claude Desktop extension rides inside the jar (built by `npm run bundle`).
+	from(rootProject.file('mcp-server/dist-mcpb')) {
+		include "mcp-companion-${project.mod_version}.mcpb"
+		rename { 'mcp-companion.mcpb' }
+		into 'mcpcompanion'
+	}
 }
 
 apply from: rootProject.file('gradle/modrinth.gradle')

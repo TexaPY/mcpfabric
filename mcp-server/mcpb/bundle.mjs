@@ -26,7 +26,7 @@ cpSync(join(root, "dist"), join(stage, "server"), { recursive: true });
 cpSync(join(root, "package.json"), join(stage, "package.json"));
 cpSync(join(root, "package-lock.json"), join(stage, "package-lock.json"));
 cpSync(join(root, "LICENSE"), join(stage, "LICENSE"));
-const icon = join(root, "..", "docs", "assets", "mcpfabric-icon-512.png");
+const icon = join(root, "..", "docs", "assets", "mcp-companion-icon-512.png");
 if (existsSync(icon)) cpSync(icon, join(stage, "icon.png"));
 const manifest = JSON.parse(readFileSync(join(root, "mcpb", "manifest.json"), "utf8"));
 manifest.version = pkg.version;
